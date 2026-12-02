@@ -35,16 +35,20 @@ try {
   $body = $topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
   $body
   Write-AboutSection -Omit ('Skills' -in $omit) -Build {
-    $skills = $body | nt fprops skills --list | nt seen
+    $skills = @($body | nt fprops skills --list | nt seen)
+    if (-not $skills.Count) { return }
     $content = @($skills | sort | nt props tags description -r description --heading=2)
     if ($content.Count) {
       @{ Title = 'Skills'; Body = { $content }.GetNewClosure() }
     }
   }
   Write-AboutSection -Omit ('See Also' -in $omit) -Build {
-    $wikilinks = $body | nt fprops skills prerequisites --not | nt wikilinks | nt seen
-    $mentioned = $wikilinks | nt n --unaliased
-    $content = @($mentioned | Where-Object { $_ -notin ($topics + $prereqs) } | sort | nt props tags description -r description --heading=2)
+    $wikilinks = @($body | nt fprops skills prerequisites --not | nt wikilinks | nt seen)
+    # Empty native pipelines fall back to positional arguments, not an empty query.
+    if (-not $wikilinks.Count) { return }
+    $mentioned = @($wikilinks | nt n --unaliased | Where-Object { $_ -notin ($topics + $prereqs) })
+    if (-not $mentioned.Count) { return }
+    $content = @($mentioned | sort | nt props tags description -r description --heading=2)
     if ($content.Count) {
       @{ Title = 'See Also'; Body = { $content }.GetNewClosure() }
     }
