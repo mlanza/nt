@@ -281,7 +281,9 @@ function buildBootstrapMessage(params: {
     detail = "",
   } = params;
   const header = `${success ? "✅" : "❌"}${
-    terms.length ? ` ${terms.join(" ")}` : ""
+    terms.length
+      ? ` ${terms.map((term) => (term.includes(" ") ? JSON.stringify(term) : term)).join(" ")}`
+      : ""
   }${success ? "" : ` • exit code ${exitCode}`}`;
   const sections = [header];
   if (detail) sections.push(detail);
