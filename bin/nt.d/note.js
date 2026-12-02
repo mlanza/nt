@@ -1371,6 +1371,12 @@ program
   .example(`Review tasks from the past month`, `seq 0 -30 | nt day | nt page --only tasks`)
 
 program
+  .command('shell')
+  .description('Extract allowlisted commands from shell:: properties on stdin; does not execute them')
+  .option('--silent', 'Suppress ignored-command and config warnings on stderr')
+  .example('Extract commands without warnings', 'nt page Developer | nt shell --silent');
+
+program
   .command('skills')
   .description('List skills and their descriptions');
 
@@ -1379,6 +1385,8 @@ program
   .alias('a')
   .arguments(demand("name..."))
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
+  .option('--omit <sections:string[]>', 'Omit generated sections (Skills, See Also, Shell); names after --omit or comma-separated', { collect: true })
+  .example('Omit generated sections (place topics before --omit)', 'nt about Delegating --omit Shell "See Also"')
   .description('Retrieves information about a topic including prequisites')
   .action(pipeable(function(options){
     return function(name){
