@@ -150,6 +150,23 @@ when it contains wikilinks. Prompts with no `[[...]]` pattern also bypass nt
 entirely. Escaped and fenced links still pass through nt's existing handling
 unless you use `/raw`.
 
+#### Startup terms
+
+The Pi adapter runs `nt about` with terms from `.ntaboutrc` files (one term per
+line), checking the working directory, its ancestors, and your home directory.
+Pass a JSON array to prepend terms for a launch:
+
+```sh
+pi --terms '["What","Not"]'
+```
+
+CLI terms come first; duplicates are removed, keeping the first occurrence.
+Omitting `--terms` or passing `[]` leaves the config terms unchanged. CLI terms
+also work without any `.ntaboutrc` files. With neither terms nor configs, the
+bootstrap does nothing. Invalid JSON or non-string entries produce a bootstrap
+error without running `nt about`. Existing `--no-ntabout` and `--continue`
+behavior still applies.
+
 ### Generating `AGENTS.md`
 
 You don’t have to write an epic `AGENTS.md`. If your Logseq pages are modular, conjure context when an activity comes up. I keep my `AGENTS.md` to the essentials:

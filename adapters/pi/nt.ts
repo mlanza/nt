@@ -131,6 +131,22 @@ function parseTerms(raw: string) {
     .filter(Boolean);
 }
 
+function parseCliTerms(raw: unknown): string[] {
+  if (raw === undefined) return [];
+  const message = '--terms must be a JSON array of strings (e.g. ["What","Not"]).';
+  if (typeof raw !== "string") throw new Error(message);
+  let terms: unknown;
+  try {
+    terms = JSON.parse(raw);
+  } catch {
+    throw new Error(message);
+  }
+  if (!Array.isArray(terms) || !terms.every((term) => typeof term === "string")) {
+    throw new Error(message);
+  }
+  return terms.map((term) => term.trim()).filter(Boolean);
+}
+
 function getAncestorDirs(cwd: string) {
   const roots: string[] = [];
   let current = path.resolve(cwd);
@@ -367,11 +383,10 @@ async function startupBootstrap(
   try {
     files = configResult.files.filter((file) => file.exists);
 
-    if (configs.length === 0) {
-      return;
-    }
+    const cliTerms = parseCliTerms(pi.getFlag("terms"));
+    if (configs.length === 0 && cliTerms.length === 0) return;
 
-    terms = collectTerms(configs);
+    terms = unique([...cliTerms, ...collectTerms(configs)]);
     fileBodies = formatFileBodies(configs);
 
     if (terms.length === 0) {
@@ -444,6 +459,11 @@ async function startupBootstrap(
 }
 
 export function installNtAboutBootstrap(pi: ExtensionAPI) {
+  pi.registerFlag("terms", {
+    description: "JSON array of terms to prepend to .ntaboutrc bootstrap terms",
+    type: "string",
+  });
+
   pi.registerFlag("no-ntabout", {
     description: "Disable .ntaboutrc bootstrap execution",
     type: "boolean",
