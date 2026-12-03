@@ -526,8 +526,7 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
     default: false,
   });
 
-  if (launchedWithNoNtAboutFlag() || launchedWithContinueFlag()) return;
-
+  // Always render persisted messages, even when this launch skips bootstrap.
   pi.registerMessageRenderer(
     NTABOUT_MESSAGE_TYPE,
     (message: any, options: any, theme: any) => {
@@ -545,6 +544,8 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
       );
     },
   );
+
+  if (launchedWithNoNtAboutFlag() || launchedWithContinueFlag()) return;
 
   pi.on("session_start", async (event: any, ctx: any) => {
     await startupBootstrap(pi, ctx, event.reason);

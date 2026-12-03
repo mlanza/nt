@@ -6,7 +6,7 @@ import test from "node:test";
 const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const original = await readFile(adapterUrl, "utf8");
 
-async function fixture(raw, configs = {}) {
+async function fixture(raw, configs = {}, argv = []) {
   // Virtual config files and mocked execution: never reads or writes real notes.
   const source = original
     .replace('import { Box, Text } from "@earendil-works/pi-tui";', "class Box {} class Text {}")
@@ -17,7 +17,8 @@ async function fixture(raw, configs = {}) {
     `)
     .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
     .replace('import { Type } from "typebox";', 'const Type = { Object: (x) => x, Array: (x) => x, String: () => ({}) };')
-    .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href));
+    .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href))
+    .replaceAll("argv = process.argv", `argv = ${JSON.stringify(["node", "pi", ...argv])}`);
   const { installNtAboutBootstrap: install } = await import(
     `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
   );
@@ -25,10 +26,11 @@ async function fixture(raw, configs = {}) {
   const handlers = new Map();
   const executions = [];
   const messages = [];
+  const renderers = new Map();
   install({
     registerFlag: (name, options) => flags.set(name, options),
     getFlag: (name) => name === "terms" ? raw : undefined,
-    registerMessageRenderer() {},
+    registerMessageRenderer: (type, renderer) => renderers.set(type, renderer),
     on: (name, handler) => handlers.set(name, handler),
     async exec(command, args) {
       executions.push(args.slice(args.indexOf("about") + 1));
@@ -36,8 +38,8 @@ async function fixture(raw, configs = {}) {
     },
     sendMessage: (message) => messages.push(message),
   });
-  return { flags, executions, messages,
-    start: (reason = "startup") => handlers.get("session_start")({ reason }, { cwd: process.cwd() }) };
+  return { flags, executions, messages, renderers,
+    start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
 }
 
 // Use the same path spelling as the adapter, on both Windows and Unix.
@@ -50,6 +52,30 @@ test("registers a string flag and prepends/deduplicates CLI terms", async () => 
   await f.start();
   assert.deepEqual(f.executions, [["What", "Not", "Config"]]);
   assert.match(f.messages[0].content, /^✅ What Not Config/);
+});
+
+test("skipped bootstrap still registers the universal renderer for saved messages", async () => {
+  for (const flag of ["-c", "--continue", "--continue=true", "--no-ntabout"]) {
+    const f = await fixture('["What"]', {}, [flag]);
+    assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
+    await f.start();
+    assert.deepEqual(f.executions, []);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
+test("file-only, CLI-only, and combined terms use the same message renderer", async () => {
+  for (const [raw, configs] of [
+    [undefined, { [configPath]: "Config" }],
+    ['["What"]', {}],
+    ['["What"]', { [configPath]: "Config" }],
+  ]) {
+    const f = await fixture(raw, configs);
+    await f.start();
+    assert.equal(f.messages.length, 1);
+    assert.ok(f.renderers.has(f.messages[0].customType));
+    assert.equal(f.messages[0].customType, "nt-about-bootstrap");
+  }
 });
 
 test("CLI-only bootstrap runs without config files", async () => {
