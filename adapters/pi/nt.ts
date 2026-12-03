@@ -335,48 +335,47 @@ async function startupBootstrap(
     files = configResult.files.filter((file) => file.exists);
 
     if (configs.length === 0) {
+      return;
+    }
+
+    terms = collectTerms(configs);
+    fileBodies = formatFileBodies(configs);
+
+    if (terms.length === 0) {
       success = false;
-      detail = "No .ntaboutrc files found.";
+      detail = "No non-empty terms were found in .ntaboutrc files.";
+      exitCode = 1;
     } else {
-      terms = collectTerms(configs);
-      fileBodies = formatFileBodies(configs);
+      const timeoutController = new AbortController();
+      const timeoutHandle = setTimeout(() => {
+        timeoutController.abort(
+          new Error(`nt about timed out after ${timeoutMs}ms`),
+        );
+      }, timeoutMs);
 
-      if (terms.length === 0) {
+      try {
+        const execResult = await runNtAbout(
+          pi,
+          terms,
+          timeoutController.signal,
+        );
+        exitCode =
+          (execResult as { code?: number; exitCode?: number }).code ??
+            (execResult as { exitCode?: number }).exitCode ?? 0;
+        stdoutContent = (execResult as { stdout?: string }).stdout ?? "";
+        stderrContent = (execResult as { stderr?: string }).stderr ?? "";
+        success = exitCode === 0;
+      } catch (err) {
+        const errorText = err instanceof Error ? err.message : String(err);
+        const wasTimeout = timeoutController.signal.aborted ||
+          /timed out|abort/i.test(errorText);
+        exitCode = wasTimeout ? 124 : 1;
+        stderrContent = wasTimeout
+          ? `Timed out after ${timeoutMs}ms`
+          : errorText;
         success = false;
-        detail = "No non-empty terms were found in .ntaboutrc files.";
-        exitCode = 1;
-      } else {
-        const timeoutController = new AbortController();
-        const timeoutHandle = setTimeout(() => {
-          timeoutController.abort(
-            new Error(`nt about timed out after ${timeoutMs}ms`),
-          );
-        }, timeoutMs);
-
-        try {
-          const execResult = await runNtAbout(
-            pi,
-            terms,
-            timeoutController.signal,
-          );
-          exitCode =
-            (execResult as { code?: number; exitCode?: number }).code ??
-              (execResult as { exitCode?: number }).exitCode ?? 0;
-          stdoutContent = (execResult as { stdout?: string }).stdout ?? "";
-          stderrContent = (execResult as { stderr?: string }).stderr ?? "";
-          success = exitCode === 0;
-        } catch (err) {
-          const errorText = err instanceof Error ? err.message : String(err);
-          const wasTimeout = timeoutController.signal.aborted ||
-            /timed out|abort/i.test(errorText);
-          exitCode = wasTimeout ? 124 : 1;
-          stderrContent = wasTimeout
-            ? `Timed out after ${timeoutMs}ms`
-            : errorText;
-          success = false;
-        } finally {
-          clearTimeout(timeoutHandle);
-        }
+      } finally {
+        clearTimeout(timeoutHandle);
       }
     }
   } catch (err) {
