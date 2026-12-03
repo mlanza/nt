@@ -1,4 +1,5 @@
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { truncateHead, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { access, readFile } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -60,7 +61,62 @@ export default function note(pi: ExtensionAPI) {
     }
   });
 
+  installNtTermsTool(pi);
   installNtAboutBootstrap(pi);
+}
+
+export function installNtTermsTool(pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "terms",
+    label: "nt about",
+    description: "Look up terms from the Director's external notebook (Notes), not the current repository, by running nt about <term1> [<term2> ...]. Returns notebook pages explaining the requested concepts or skills. Output is limited to 2000 lines or 50KB.",
+    promptSnippet: "Look up terms and skills from an external notebook",
+    promptGuidelines: [
+      "Use terms to explore unfamiliar wikilinks, wikitags, or described headings when they matter to the current task. Request only useful terms not already seen; avoid flooding context.",
+    ],
+    parameters: Type.Object({
+      terms: Type.Array(Type.String({ minLength: 1 }), {
+        minItems: 1,
+        description: "Notebook term names, without wikilink brackets; keep multiword names as single strings.",
+      }),
+    }),
+    async execute(_toolCallId, params, signal) {
+      const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
+      if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
+      const result = await runNtAbout(pi, terms, signal);
+      const message = buildBootstrapMessage({
+        success: result.code === 0,
+        terms,
+        files: [],
+        fileBodies: "",
+        stdout: result.stdout,
+        stderr: result.stderr,
+        exitCode: result.code,
+      });
+      const output = truncateHead(message);
+      const text = withFinalBlankLine(output.content + (output.truncated
+        ? "\n\n[Notebook output truncated at 2000 lines or 50KB. Request fewer terms to narrow the lookup.]"
+        : ""));
+      return {
+        content: [{ type: "text" as const, text }],
+        details: { terms, exitCode: result.code },
+        isError: result.code !== 0,
+      };
+    },
+    // The tool result owns this display; do not also send a custom message.
+    renderCall() {
+      return new Text("", 0, 0);
+    },
+    renderResult(result, options, theme, context) {
+      const content = result.content.filter((part) => part.type === "text")
+        .map((part) => part.text).join("\n");
+      return new Text(buildNtAboutMessageText(
+        { content },
+        { expanded: options.expanded, keyHint: context.keyHint },
+        theme,
+      ), 0, 0);
+    },
+  });
 }
 
 // Nt about bootstrap feature
@@ -335,7 +391,7 @@ function buildBootstrapMessage(params: {
 async function runNtAbout(
   pi: ExtensionAPI,
   terms: string[],
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ) {
   // Windows cannot directly spawn the nt batch shim or honor its shebang.
   if (process.platform === "win32") {

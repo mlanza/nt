@@ -15,6 +15,8 @@ async function fixture(raw, configs = {}) {
       async function access(p) { if (!(p in configs)) throw new Error("missing"); }
       async function readFile(p) { return configs[p]; }
     `)
+    .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
+    .replace('import { Type } from "typebox";', 'const Type = { Object: (x) => x, Array: (x) => x, String: () => ({}) };')
     .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href));
   const { installNtAboutBootstrap: install } = await import(
     `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`

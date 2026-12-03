@@ -9,6 +9,8 @@ const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const source = (await readFile(adapterUrl, "utf8"))
   .replace('import { Box, Text } from "@earendil-works/pi-tui";',
     "class Box {} class Text {}")
+  .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
+  .replace('import { Type } from "typebox";', 'const Type = { Object: (x) => x, Array: (x) => x, String: () => ({}) };')
   .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href));
 const { default: install } = await import(
   `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
@@ -22,6 +24,7 @@ function fixture() {
   install({
     on: (name, handler) => handlers.set(name, handler),
     registerCommand: (name, command) => commands.set(name, command),
+    registerTool() {},
     registerFlag() {},
     registerMessageRenderer() {},
     exec: async (...args) => {
