@@ -50,6 +50,15 @@ function tskConfig(path){
     if (!endpoint) {
       throw new Guidance("The Logseq `endpoint` must be set.");
     }
+    try {
+      const url = new URL(endpoint);
+      if (!['http:', 'https:'].includes(url.protocol)) {
+        throw new Error('Unsupported protocol');
+      }
+    } catch {
+      const source = LOGSEQ_ENDPOINT != null ? 'LOGSEQ_ENDPOINT' : 'logseq.endpoint';
+      throw new Guidance(`Invalid ${source}: ${JSON.stringify(endpoint)}. Expected an HTTP(S) URL, such as http://127.0.0.1:12315/api.`);
+    }
     return {...configLogseq, endpoint, token, repo};
   }
   function expandConfig(config){
@@ -808,14 +817,17 @@ function backlinks(options){
 
 function query(options){
   return function(query, ...args){
-    //console.log({limit, options, query, args});
-    return qry(query, ...args)
+    return qryWith(options.simple ? 'logseq.DB.q' : 'logseq.DB.datascriptQuery', query, ...args)
       .map(take(options.limit))
-      .map(results => options.flatten ? results.flat() : results);
+      .map(results => options.flatten && !options.simple ? results.flat() : results);
   }
 }
 
 function qry(template, ...args){
+  return qryWith('logseq.DB.datascriptQuery', template, ...args);
+}
+
+function qryWith(method, template, ...args){
   const query = config?.query?.[template] ?? template;
   return new Task(function(reject, resolve){
     const q = args.reduce(function(q, value, idx){
@@ -828,7 +840,7 @@ function qry(template, ...args){
       reject(new Guidance(`Supply placeholders: ${q}`));
     } else {
       //console.log({q, args, params})
-      tskLogseq('logseq.DB.datascriptQuery', params ? [q] : [q, ...args]).fork(reject, resolve);
+      tskLogseq(method, params ? [q] : [q, ...args]).fork(reject, resolve);
     }
   });
 }
@@ -1341,8 +1353,9 @@ program
 program
   .command('query')
   .alias('q')
-  .description(`Run Datalog query supplying args ${PIPEABLE}`)
+  .description(`Run query supplying args (default: Datalog) ${PIPEABLE}`)
   .arguments("<query> [args...]")
+  .option('-s, --simple', 'Run a Logseq simple query instead of Datalog')
   .option('--limit <type:integer>', 'Limit to N entries (omit for no limit)', {default: Infinity})
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')

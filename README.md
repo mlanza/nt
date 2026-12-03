@@ -48,7 +48,7 @@ Commands:
   name, n         [id|name]               - Get page name as cased from page ID or case-insensitive name. 📨
   alias           [alias]                 - Get page name from alias 📨
   backlinks, b    [name]                  - List pages that link to a given page 📨
-  query, q        <query> [args...]       - Run Datalog query supplying args 📨
+  query, q        <query> [args...]       - Run query (default: Datalog; -s/--simple for simple queries) 📨
   list, l         [item...]               - List items
   day, d          [offset]                - Find date from offset 📨
   skills                                  - List skills and their descriptions
@@ -309,7 +309,7 @@ nt page Atomic --only --filter=public
 nt page Atomic --less --filter=public
 ```
 
-### Querying via Datalog
+### Querying
 
 Logseq's superpower is its [DataScript](https://github.com/tonsky/datascript) spine. `nt query` (`nt q`) puts Datalog inside reach so you can build whatever queries or custom commands you like. The ability to define and use custom queries is one reason I still prefer Logseq over similar apps.
 
@@ -317,7 +317,17 @@ Logseq's superpower is its [DataScript](https://github.com/tonsky/datascript) sp
 nt q '[:find (pull ?p [*]) :where [?p :block/original-name "$1"]]' Atomic
 ```
 
-Drop named queries into your config to call them by name:
+Datalog remains the default; query syntax is never auto-detected. To run a [Logseq simple query](https://docs.logseq.com/#/page/queries), pass `-s` or `--simple` explicitly:
+
+```zsh
+nt q --simple '(page Family)' --json
+nt q -s '(page-tags Family)' --json
+nt q --simple '(and [[Family]])' --json
+```
+
+Simple mode uses `logseq.DB.q`; the default uses `logseq.DB.datascriptQuery`. Simple results are arrays of page/block objects, not Datalog rows. `--limit` limits top-level results and `--json` preserves their structure.
+
+Drop named queries into your config to call them by name (also supported in simple mode, with the same `$1`, `$2`, … substitution):
 
 ```toml
 [query]
