@@ -145,6 +145,11 @@ Point the agent at your `nt` installation:
 pi install ~/.local/share/nt/adapters/pi/nt.js
 ```
 
+Use `/raw <prompt>` to send the prompt unchanged, without nt processing—even
+when it contains wikilinks. Prompts with no `[[...]]` pattern also bypass nt
+entirely. Escaped and fenced links still pass through nt's existing handling
+unless you use `/raw`.
+
 ### Generating `AGENTS.md`
 
 You don’t have to write an epic `AGENTS.md`. If your Logseq pages are modular, conjure context when an activity comes up. I keep my `AGENTS.md` to the essentials:

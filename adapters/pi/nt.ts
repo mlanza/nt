@@ -11,10 +11,27 @@ const adapterDir = path.dirname(fileURLToPath(import.meta.url));
 const ntScript = path.join(adapterDir, "..", "..", "bin", "nt");
 
 export default function note(pi: ExtensionAPI) {
+  pi.registerCommand("raw", {
+    description: "Send a prompt unchanged, without nt expansion",
+    handler: async (args, ctx) => {
+      if (!args.trim()) {
+        ctx.ui.notify("Usage: /raw <prompt>", "warning");
+        return;
+      }
+      // Extension-authored input skips this adapter; template expansion is off.
+      pi.sendUserMessage(args, {
+        expandPromptTemplates: false,
+        ...(ctx.isIdle() ? {} : { deliverAs: "steer" as const }),
+      });
+    },
+  });
+
   pi.on("input", async (event) => {
     const text = event.text;
     if (!text?.trim()) return { action: "continue" };
     if (event.source === "extension") return { action: "continue" };
+    // Conservative gate: retain escaped/fenced links for nt's existing handling.
+    if (!/\[\[[^\]\r\n]+\]\]/u.test(text)) return { action: "continue" };
 
     try {
       // On Windows shebangs aren’t respected, so explicitly invoke the Deno script; elsewhere use the nt shim
