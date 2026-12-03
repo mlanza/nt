@@ -333,7 +333,11 @@ async function startupBootstrap(
   const configResult = await locateConfigs(cwd);
   const configs = configResult.configs;
 
-  const timeoutMs = 10_000;
+  const timeoutSeconds = Number(process.env.NTABOUT_TIMEOUT);
+  const timeoutMs = Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 &&
+      timeoutSeconds * 1000 <= 2_147_483_647
+    ? timeoutSeconds * 1000
+    : 10_000;
   let exitCode = 0;
   let stdoutContent = "";
   let stderrContent = "";
@@ -376,15 +380,21 @@ async function startupBootstrap(
             (execResult as { exitCode?: number }).exitCode ?? 0;
         stdoutContent = (execResult as { stdout?: string }).stdout ?? "";
         stderrContent = (execResult as { stderr?: string }).stderr ?? "";
+        // exec may return a termination code rather than throw on abort.
+        if (timeoutController.signal.aborted) {
+          exitCode = 124;
+          detail = `nt about timed out after ${timeoutMs / 1000} seconds (NTABOUT_TIMEOUT).`;
+        }
         success = exitCode === 0;
       } catch (err) {
         const errorText = err instanceof Error ? err.message : String(err);
-        const wasTimeout = timeoutController.signal.aborted ||
-          /timed out|abort/i.test(errorText);
+        const wasTimeout = timeoutController.signal.aborted;
         exitCode = wasTimeout ? 124 : 1;
-        stderrContent = wasTimeout
-          ? `Timed out after ${timeoutMs}ms`
-          : errorText;
+        if (wasTimeout) {
+          detail = `nt about timed out after ${timeoutMs / 1000} seconds (NTABOUT_TIMEOUT).`;
+        } else {
+          stderrContent = errorText;
+        }
         success = false;
       } finally {
         clearTimeout(timeoutHandle);
