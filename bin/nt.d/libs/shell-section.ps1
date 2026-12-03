@@ -5,7 +5,7 @@ function Write-ShellCommands {
 
   $failures = @()
   foreach ($command in $Commands) {
-    '$> ' + $command
+    '$ ' + $command
     ''
     $stderrPath = [System.IO.Path]::GetTempFileName()
     try {
