@@ -4,7 +4,7 @@ import "https://deno.land/x/dotenv/load.ts";
 const [sub, ...rest] = Deno.args;
 
 // Handle help flags before subcommand delegation
-if (rest.includes('--help') || rest.includes('-h')) {
+if ((rest.includes('--help') || rest.includes('-h')) && !['clean', 'dirty'].includes(sub)) {
   const subcmdName = sub || "note";
   
   // For help, we need to call the note.js with the subcommand name as first argument

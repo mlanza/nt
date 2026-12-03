@@ -1523,8 +1523,15 @@ program
 
 program
   .command('clean')
-  .description('Clean invisible and zero-width control characters')
-  .arguments(PIPED);
+  .description('UTF-8 stdin to cleaned stdout; optional rule names; diagnostics on stderr; see nt clean --help')
+  .arguments('[rules...:string]');
+
+program
+  .command('dirty')
+  .description('UTF-8 stdin check: exit 0 clean, 1 suspect, 2 failure; optional rule names; see nt dirty --help')
+  .arguments('[rules...:string]')
+  .example('Check text', 'nt page Coding | nt dirty')
+  .example('Check cleaned text', 'nt page Coding | nt clean | nt dirty');
 
 program
   .command(
