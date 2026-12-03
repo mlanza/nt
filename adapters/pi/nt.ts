@@ -304,6 +304,18 @@ async function runNtAbout(
   terms: string[],
   signal: AbortSignal,
 ) {
+  // Windows cannot directly spawn the nt batch shim or honor its shebang.
+  if (process.platform === "win32") {
+    return pi.exec("deno", [
+      "run",
+      "--allow-run",
+      "--allow-read",
+      "--allow-env",
+      ntScript,
+      "about",
+      ...terms,
+    ], { signal });
+  }
   return pi.exec("nt", ["about", ...terms], { signal });
 }
 
