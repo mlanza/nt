@@ -1399,8 +1399,9 @@ program
   .arguments(demand("name..."))
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
   .option('--omit <sections:string[]>', 'Omit generated sections (Skills, See Also, Shell); names after --omit or comma-separated', { collect: true })
-  .example('Omit generated sections (place topics before --omit)', 'nt about Delegating --omit Shell "See Also"')
-  .description('Retrieves information about a topic including prequisites')
+  .description('Retrieves information about a topic including prerequisites; names passed in are always included')
+  .option('-s, --source [source:string]', 'Sources, if any, augment the names passed in directly or via stdin. Repeat sources after the last -s, or use bare -s for none', { collect: true })
+  .example('Omit generated sections (place topics before -s)', 'nt about Delegating -s rcfiles folders --omit Shell "See Also"')
   .action(pipeable(function(options){
     return function(name){
       return tskNamed(name, options).

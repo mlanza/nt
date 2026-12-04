@@ -192,43 +192,38 @@ pi --terms '["What","Not"]'
 ```
 
 CLI terms come first; duplicates are removed, keeping the first occurrence.
-Omitting `--terms` or passing `[]` leaves the config terms unchanged. CLI terms
-also work without any `.ntaboutrc` files. With neither terms nor configs, the
-bootstrap does nothing. Invalid JSON or non-string entries produce a bootstrap
-error before any notebook expansion. Existing `--no-ntabout` and `--continue`
-behavior still applies.
-
-Folder terms are opt-in. Pass `pi --folders` to run the folder helper and append
-its terms after CLI and config terms, keeping the first occurrence of each.
-Without `--folders`, the folder helper is not run. `--no-ntabout` and
-`--continue` skip folder bootstrap too.
+Omitting `--terms` or passing `[]` leaves the launch terms unchanged. Invalid
+JSON or non-string entries produce a bootstrap error before notebook expansion.
+Existing `--no-ntabout` and `--continue` behavior still applies.
 
 #### Source selection in PowerShell
 
 `bin/nt.d/about.ps1` owns all term sourcing and expansion:
 
-- Positional and pipeline terms are used directly.
-- `--terms '["What","Not"]'` prepends JSON-array terms.
-- `--rcfiles` adds working-directory/ancestor/home `.ntaboutrc` terms.
-- `--folders` appends folder terms.
+- Positional and pipeline terms are always included.
+- `--terms '["What","Not"]'` prepends JSON-array terms into that same source.
+- `-s` / `--source` are repeatable tail flags that add notebook sources after all terms.
+- With no `-s`, `rcfiles` and `folders` are included; `-s` by itself means no notebook sources.
 
-The sources combine in that order, trimming blanks and keeping the first
-occurrence of each term. Both source switches are off by default; bare
-`nt about` produces no output. For example, `nt about --rcfiles --folders`
-expands config and folder terms.
+The notebook sources are `rcfiles` and `folders`. They combine in that order,
+trimming blanks and keeping the first occurrence of each term. For example,
+`nt about -s rcfiles` expands terms and config terms but skips folder terms,
+while `nt about -s folders` uses only folder terms. `nt about -s rcfiles folders`
+includes both notebook sources.
 
-`--seeded [wide|list]` prints the consolidated, deduplicated seed terms before
-prerequisite expansion. The default `wide` format uses one space-separated line,
-quoting terms containing whitespace; `list` prints one term per line. Both add
-a blank line, `↓↓↓`, and a blank line before the expanded content. The equivalent
-`--seeded=wide` and `--seeded=list` forms are also supported. Without this flag,
-output is unchanged.
+`--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
+seed terms are shown before prerequisite expansion. The default `omit` mode hides
+the seeded terms and shows only the expanded content. `wide` uses one
+space-separated line, quoting terms containing whitespace; `list` prints one term
+per line. `only` prints just the seeded terms and stops there. `wide` and `list`
+add a blank line, `↓↓↓`, and a blank line before the expanded content. The
+`--seeded=omit`, `--seeded=wide`, `--seeded=list`, and `--seeded=only` forms are
+also supported. Without this flag, output is unchanged.
 
-Pi always passes `--seeded` and `--rcfiles`, forwards `--terms` and optional `--folders`,
-and handles only invocation, timeout, and session display. There is no separate
-JavaScript collector or bridge. Pi retains the outcome marker (`✅` or `❌`)
-and places PowerShell's output immediately after it; the terms tool also requests
-`--seeded`.
+Pi always passes `--seeded wide` and forwards `--terms`; it no longer needs
+separate source flags. There is no separate JavaScript collector or bridge. Pi
+retains the outcome marker (`✅` or `❌`) and places PowerShell's output
+immediately after it; the terms tool also requests `--seeded wide`.
 
 ### Generating `AGENTS.md`
 

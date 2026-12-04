@@ -5,25 +5,42 @@ $PSNativeCommandUseErrorActionPreference = $true
 try {
   . "$PSScriptRoot/libs/about-section.ps1"
   . "$PSScriptRoot/libs/shell-section.ps1"
-  $topics = @($input)
+
+  $inputTerms = @($input)
   $cliTerms = @()
   $omit = @()
-  $folders = $false
-  $rcfiles = $false
+  $sourceNames = @()
+  $sourceMode = $false
   $seeded = $null
+
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
-    if ($arg -eq '--folders') {
-      $folders = $true
-    } elseif ($arg -eq '--rcfiles') {
-      $rcfiles = $true
+
+    if ($arg -eq '-s' -or $arg -eq '--source' -or $arg -like '-s=*' -or $arg -like '--source=*') {
+      $sourceMode = $true
+      $value = if ($arg -eq '-s' -or $arg -eq '--source') {
+        if ($i + 1 -lt $args.Count -and $args[$i + 1] -notlike '-*') {
+          $args[++$i]
+        } else {
+          ''
+        }
+      } elseif ($arg -like '-s=*') {
+        $arg.Substring(3)
+      } else {
+        $arg.Substring('--source='.Length)
+      }
+      if ($value) { $sourceNames += $value }
+    } elseif ($sourceMode -and $arg -like '-*') {
+      throw '--source must be last and followed only by source names.'
+    } elseif ($sourceMode) {
+      $sourceNames += $arg
     } elseif ($arg -eq '--seeded' -or $arg -like '--seeded=*') {
       $seeded = if ($arg -eq '--seeded') {
-        if ($i + 1 -lt $args.Count -and $args[$i + 1] -in @('list', 'wide')) {
+        if ($i + 1 -lt $args.Count -and $args[$i + 1] -in @('list', 'omit', 'only', 'wide')) {
           $args[++$i]
-        } else { 'wide' }
+        } else { 'omit' }
       } else { $arg.Substring('--seeded='.Length) }
-      if ($seeded -notin @('list', 'wide')) { throw '--seeded must be list or wide.' }
+      if ($seeded -notin @('list', 'omit', 'only', 'wide')) { throw '--seeded must be list, omit, only or wide.' }
     } elseif ($arg -eq '--terms' -or $arg -like '--terms=*') {
       $raw = if ($arg -eq '--terms') {
         if ($i + 1 -ge $args.Count) { throw '--terms requires a JSON array of strings.' }
@@ -59,12 +76,25 @@ try {
       if ($names -contains '') { throw '--omit requires nonempty section names.' }
       $omit += $names
     } else {
-      $topics += $arg
+      $inputTerms += $arg
     }
   }
-  # Each source is opt-in; all source selection belongs to this script.
-  $topics = @($cliTerms) + @($topics)
-  if ($rcfiles) {
+
+  $topics = @($cliTerms) + @($inputTerms)
+  $selectedSources = if ($sourceMode) {
+    if (-not $sourceNames.Count) { @() }
+    else {
+      $allowed = @('rcfiles', 'folders')
+      foreach ($source in $sourceNames) {
+        if ($source -notin $allowed) { throw "--source supports only rcfiles and folders: $source" }
+      }
+      @($allowed | Where-Object { $_ -in $sourceNames })
+    }
+  } else {
+    @('rcfiles', 'folders')
+  }
+
+  if ('rcfiles' -in $selectedSources) {
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $directory = [IO.DirectoryInfo]::new((Get-Location).Path)
     while ($null -ne $directory) {
@@ -79,32 +109,40 @@ try {
       $topics += @(Get-Content -LiteralPath $config)
     }
   }
-  if ($folders) {
+
+  if ('folders' -in $selectedSources) {
     try {
       $topics += @(& "$PSScriptRoot/../folders.ps1")
     } catch {
       [Console]::Error.WriteLine("⚠ folders failed: $($_.Exception.Message)")
     }
   }
+
   $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $topics = @($topics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $seen.Add($_) })
   if (-not $topics.Count) { return }
+
   if ($null -ne $seeded) {
     $seededTerms = @($topics)
-    if ($seeded -eq 'list') {
-      $seededTerms
-    } else {
-      ($seededTerms | ForEach-Object {
-        if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
-      }) -join ' '
+    if ($seeded -ne 'omit') {
+      if ($seeded -eq 'list') {
+        $seededTerms
+      } else {
+        ($seededTerms | ForEach-Object {
+          if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
+        }) -join ' '
+      }
+      if ($seeded -eq 'only') { return }
+      ''
+      '↓↓↓'
+      ''
     }
-    ''
-    '↓↓↓'
-    ''
   }
+
   $prereqs = $topics | nt prereq | nt seen
   $body = $topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
   $body
+
   Write-AboutSection -Omit ('Skills' -in $omit) -Build {
     $skills = @($body | nt fprops skills --list | nt seen)
     if (-not $skills.Count) { return }
@@ -113,6 +151,7 @@ try {
       @{ Title = 'Skills'; Body = { $content }.GetNewClosure() }
     }
   }
+
   Write-AboutSection -Omit ('See Also' -in $omit) -Build {
     $wikilinks = @($body | nt fprops skills prerequisites --not | nt wikilinks | nt seen)
     # Empty native pipelines fall back to positional arguments, not an empty query.
@@ -124,6 +163,7 @@ try {
       @{ Title = 'See Also'; Body = { $content }.GetNewClosure() }
     }
   }
+
   Write-AboutSection -Omit ('Shell' -in $omit) -Build {
     $commands = @($body | nt shell)
     if ($commands.Count) {

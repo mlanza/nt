@@ -6,7 +6,7 @@ import test from "node:test";
 const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const original = await readFile(adapterUrl, "utf8");
 
-async function fixture({ terms, folders = false, argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" } } = {}) {
+async function fixture({ terms, argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" } } = {}) {
   const source = original
     .replace('import { Box, Text } from "@earendil-works/pi-tui";', "class Box {} class Text {}")
     .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
@@ -24,7 +24,7 @@ async function fixture({ terms, folders = false, argv = [], platform = process.p
   const renderers = new Map();
   install({
     registerFlag: (name, options) => flags.set(name, options),
-    getFlag: (name) => name === "terms" ? terms : name === "folders" ? folders : undefined,
+    getFlag: (name) => name === "terms" ? terms : undefined,
     registerMessageRenderer: (type, renderer) => renderers.set(type, renderer),
     on: (name, handler) => handlers.set(name, handler),
     async exec(command, args, options) {
@@ -37,31 +37,29 @@ async function fixture({ terms, folders = false, argv = [], platform = process.p
     start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
 }
 
-test("Pi always requests rcfiles and forwards terms/folders without sourcing them", async () => {
+test("Pi requests wide seeded about without extra source flags", async () => {
   for (const platform of ["win32", "linux"]) {
-    for (const folders of [false, true]) {
-      const f = await fixture({ terms: '["Two words","What"]', folders, platform });
-      await f.start();
-      assert.equal(f.executions.length, 1);
-      const call = f.executions[0];
-      assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-        "--seeded", "--rcfiles", "--terms", '["Two words","What"]', ...(folders ? ["--folders"] : []),
-      ]);
-      assert.equal(call.command, platform === "win32" ? "deno" : "nt");
-      assert.equal(call.options.cwd, process.cwd());
-      assert.ok(call.options.signal);
-      assert.equal(f.messages.length, 1);
-    }
+    const f = await fixture({ terms: '["Two words","What"]', platform });
+    await f.start();
+    assert.equal(f.executions.length, 1);
+    const call = f.executions[0];
+    assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
+      "--seeded", "wide", "--terms", '["Two words","What"]',
+    ]);
+    assert.equal(call.command, platform === "win32" ? "deno" : "nt");
+    assert.equal(call.options.cwd, process.cwd());
+    assert.ok(call.options.signal);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.flags.has("folders"), false);
   }
 });
 
-test("omitted terms and folders request seeds and rcfiles; folders defaults off", async () => {
+test("omitted terms request only wide seeded output", async () => {
   const f = await fixture();
   await f.start();
   assert.equal(f.flags.get("terms").type, "string");
-  assert.equal(f.flags.get("folders").default, false);
   const args = f.executions[0].args;
-  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "--rcfiles"]);
+  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide"]);
 });
 
 test("script owns JSON validation; Pi forwards malformed values unchanged", async () => {
@@ -89,7 +87,7 @@ test("empty successful output creates no context message", async () => {
 
 test("skip flags preserve renderer but never run about", async () => {
   for (const flag of ["-c", "--continue", "--continue=true", "--no-ntabout"]) {
-    const f = await fixture({ argv: [flag], folders: true });
+    const f = await fixture({ argv: [flag] });
     await f.start();
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     assert.deepEqual(f.executions, []);

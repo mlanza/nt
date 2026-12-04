@@ -80,7 +80,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
-      const result = await runNtAbout(pi, ["--seeded", ...terms], signal);
+      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms], signal);
       const message = buildBootstrapMessage({
         success: result.code === 0,
         stdout: result.stdout,
@@ -299,9 +299,8 @@ async function startupBootstrap(
   const rawTerms = pi.getFlag("terms");
   const args = [
     "--seeded",
-    "--rcfiles",
+    "wide",
     ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
-    ...(pi.getFlag("folders") === true ? ["--folders"] : []),
   ];
 
   const timeoutController = new AbortController();
@@ -351,14 +350,8 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
     type: "string",
   });
 
-  pi.registerFlag("folders", {
-    description: "Include folder terms in startup bootstrap",
-    type: "boolean",
-    default: false,
-  });
-
   pi.registerFlag("no-ntabout", {
-    description: "Disable bootstrap from CLI terms, .ntaboutrc files, and folders",
+    description: "Disable bootstrap from CLI terms and notebook sources",
     type: "boolean",
     default: false,
   });
