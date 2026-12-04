@@ -80,7 +80,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
-      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "-s"], signal);
+      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, ...ntAboutSourceArgs(pi)], signal);
       const message = buildBootstrapMessage({
         success: result.code === 0,
         stdout: result.stdout,
@@ -230,6 +230,12 @@ function renderNtAboutMessage(
   return box;
 }
 
+function ntAboutSourceArgs(pi: ExtensionAPI) {
+  return pi.getFlag("folders")
+    ? ["-s", "folders", "-s", "rcfiles"]
+    : ["-s", "rcfiles"];
+}
+
 function buildBootstrapMessage(params: {
   success: boolean;
   stdout: string;
@@ -301,7 +307,7 @@ async function startupBootstrap(
     "--seeded",
     "wide",
     ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
-    "-s",
+    ...ntAboutSourceArgs(pi),
   ];
 
   const timeoutController = new AbortController();
@@ -349,6 +355,12 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
   pi.registerFlag("terms", {
     description: "JSON array of terms to prepend to .ntaboutrc bootstrap terms",
     type: "string",
+  });
+
+  pi.registerFlag("folders", {
+    description: "Include folder sources when bootstrapping nt about",
+    type: "boolean",
+    default: false,
   });
 
   pi.registerFlag("no-ntabout", {
