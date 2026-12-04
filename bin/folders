@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec pwsh -NoProfile -File "$(dirname -- "$0")/folders.ps1" "$@"
