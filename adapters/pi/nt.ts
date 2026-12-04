@@ -80,7 +80,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
-      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms], signal);
+      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "-s"], signal);
       const message = buildBootstrapMessage({
         success: result.code === 0,
         stdout: result.stdout,
@@ -301,6 +301,7 @@ async function startupBootstrap(
     "--seeded",
     "wide",
     ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
+    "-s",
   ];
 
   const timeoutController = new AbortController();

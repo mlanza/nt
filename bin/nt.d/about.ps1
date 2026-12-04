@@ -82,8 +82,9 @@ try {
 
   $topics = @($cliTerms) + @($inputTerms)
   $selectedSources = if ($sourceMode) {
-    if (-not $sourceNames.Count) { @() }
-    else {
+    if (-not $sourceNames.Count) {
+      @('rcfiles', 'folders')
+    } else {
       $allowed = @('rcfiles', 'folders')
       foreach ($source in $sourceNames) {
         if ($source -notin $allowed) { throw "--source supports only rcfiles and folders: $source" }
@@ -91,7 +92,7 @@ try {
       @($allowed | Where-Object { $_ -in $sourceNames })
     }
   } else {
-    @('rcfiles', 'folders')
+    @()
   }
 
   if ('rcfiles' -in $selectedSources) {

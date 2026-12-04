@@ -14,7 +14,7 @@ async function fixture({ terms, argv = [], platform = process.platform, result =
     .replaceAll("process.platform", JSON.stringify(platform))
     .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href))
     .replaceAll("argv = process.argv", `argv = ${JSON.stringify(["node", "pi", ...argv])}`);
-  const { installNtAboutBootstrap: install } = await import(
+  const { installNtAboutBootstrap: installBootstrap, installNtTermsTool: installTerms } = await import(
     `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
   );
   const flags = new Map();
@@ -22,29 +22,33 @@ async function fixture({ terms, argv = [], platform = process.platform, result =
   const executions = [];
   const messages = [];
   const renderers = new Map();
-  install({
+  const tools = new Map();
+  const api = {
     registerFlag: (name, options) => flags.set(name, options),
     getFlag: (name) => name === "terms" ? terms : undefined,
     registerMessageRenderer: (type, renderer) => renderers.set(type, renderer),
+    registerTool: (tool) => tools.set(tool.name, tool),
     on: (name, handler) => handlers.set(name, handler),
     async exec(command, args, options) {
       executions.push({ command, args, options });
       return result;
     },
     sendMessage: (message) => messages.push(message),
-  });
-  return { flags, executions, messages, renderers,
+  };
+  installBootstrap(api);
+  installTerms(api);
+  return { flags, executions, messages, renderers, tools,
     start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
 }
 
-test("Pi requests wide seeded about without extra source flags", async () => {
+test("Pi requests wide seeded about with all sources", async () => {
   for (const platform of ["win32", "linux"]) {
     const f = await fixture({ terms: '["Two words","What"]', platform });
     await f.start();
     assert.equal(f.executions.length, 1);
     const call = f.executions[0];
     assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-      "--seeded", "wide", "--terms", '["Two words","What"]',
+      "--seeded", "wide", "--terms", '["Two words","What"]', "-s",
     ]);
     assert.equal(call.command, platform === "win32" ? "deno" : "nt");
     assert.equal(call.options.cwd, process.cwd());
@@ -54,12 +58,23 @@ test("Pi requests wide seeded about without extra source flags", async () => {
   }
 });
 
+test("terms tool also requests all sources", async () => {
+  const f = await fixture();
+  const tool = f.tools.get("terms");
+  await tool.execute("tool-1", { terms: ["Two words", "What"] }, undefined);
+  assert.equal(f.executions.length, 1);
+  const call = f.executions[0];
+  assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
+    "--seeded", "wide", "Two words", "What", "-s",
+  ]);
+});
+
 test("omitted terms request only wide seeded output", async () => {
   const f = await fixture();
   await f.start();
   assert.equal(f.flags.get("terms").type, "string");
   const args = f.executions[0].args;
-  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide"]);
+  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide", "-s"]);
 });
 
 test("script owns JSON validation; Pi forwards malformed values unchanged", async () => {

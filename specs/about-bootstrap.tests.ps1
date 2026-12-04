@@ -47,34 +47,43 @@ function Check {
     throw 'Empty input must not invoke notebook pipelines'
   }
 }
+
 $global:configs = @{}
 $cwdConfig = Join-Path (Get-Location).Path '.ntaboutrc'
 $global:configs[$cwdConfig] = @('Config0', 'Duplicate', ' ')
 $global:configs[(Join-Path $HOME '.ntaboutrc')] = @('Home', 'Duplicate')
 $rcfileTerms = @('Config0', 'Duplicate', 'Home')
 $folderTerms = @('@folder', 'Duplicate')
-$defaultTerms = Distinct ($rcfileTerms + @('@folder'))
-$soloTerms = Distinct (@('Solo') + $defaultTerms)
-$wideAllTerms = Distinct (@('CLI', 'Duplicate', 'Piped', 'Explicit') + $defaultTerms)
-Check @() @() $defaultTerms 1 -ExpectedOutput @('# Fixture')
-Check @('Explicit') @() (Distinct (@('Explicit') + $defaultTerms)) 1 -ExpectedOutput @('# Fixture')
-Check @('Explicit', '-s') @() @('Explicit') 0 -ExpectedOutput @('# Fixture')
-Check @('-s') @() @() 0 -NoNotebook -ExpectedOutput @()
-Check @('Explicit', '-s', 'rcfiles') @() (@('Explicit') + $rcfileTerms) 0 -ExpectedOutput @('# Fixture')
+$allNotebookTerms = Distinct ($rcfileTerms + $folderTerms)
+$explicitTerms = @('Explicit')
+$sourceTerms = @('CLI', 'Duplicate', 'Piped', 'Explicit')
+$termsOnly = Distinct ($sourceTerms + $explicitTerms)
+$termsPlusNotebook = Distinct ($termsOnly + $allNotebookTerms)
+
+Check @() @() @()
+Check @('Explicit') @() $explicitTerms 0 -ExpectedOutput @('# Fixture')
+Check @('Piped') @('Piped') @('Piped') 0 -ExpectedOutput @('# Fixture')
+Check @('--terms=["CLI","Duplicate"]', 'Explicit') @('Piped') (Distinct ($sourceTerms)) 0 -ExpectedOutput @('# Fixture')
+Check @('--seeded=wide', 'Solo') @() @('Solo') 0 -ExpectedOutput @('Solo', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded=list', 'Two words') @() @('Two words') 0 -ExpectedOutput @('Two words', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded=omit', 'Solo') @() @('Solo') 0 -ExpectedOutput @('# Fixture')
+Check @('--seeded=only', 'Solo') @() @() 0 -NoNotebook -ExpectedOutput @('Solo')
+Check @('Explicit', '-s') @() (Distinct (@('Explicit') + $allNotebookTerms)) 1 -ExpectedOutput @('# Fixture')
+Check @('-s') @() $allNotebookTerms 1 -ExpectedOutput @('# Fixture')
+Check @('Explicit', '-s', 'rcfiles') @() (Distinct (@('Explicit') + $rcfileTerms)) 0 -ExpectedOutput @('# Fixture')
 Check @('Explicit', '--source', 'folders') @() (Distinct (@('Explicit') + $folderTerms)) 1 -ExpectedOutput @('# Fixture')
 Check @('Explicit', '--source=folders') @() (Distinct (@('Explicit') + $folderTerms)) 1 -ExpectedOutput @('# Fixture')
-Check @('Explicit', '-s', 'rcfiles', 'folders') @() (Distinct (@('Explicit') + $rcfileTerms + @('@folder'))) 1 -ExpectedOutput @('# Fixture')
-Check @('Explicit', '--source', 'rcfiles', '--source', 'folders') @() (Distinct (@('Explicit') + $rcfileTerms + @('@folder'))) 1 -ExpectedOutput @('# Fixture')
-Check @('--terms=["CLI","Duplicate"]', 'Explicit') @('Piped') (Distinct (@('CLI', 'Duplicate', 'Piped', 'Explicit') + $defaultTerms)) 1 -ExpectedOutput @('# Fixture')
-Check @('--seeded', '--terms=["CLI","Duplicate"]', 'Explicit') @('Piped') $wideAllTerms 1 -ExpectedOutput @('# Fixture')
-Check @('--seeded=wide', 'Solo') @() $soloTerms 1 -ExpectedOutput @(($soloTerms -join ' '), '', '↓↓↓', '', '# Fixture')
-Check @('--seeded=list', 'Two words') @() (Distinct (@('Two words') + $defaultTerms)) 1 -ExpectedOutput ((Distinct (@('Two words') + $defaultTerms)) + @('', '↓↓↓', '', '# Fixture'))
-Check @('--seeded=omit', 'Solo', '-s', 'folders') @() (Distinct (@('Solo') + $folderTerms)) 1 -ExpectedOutput @('# Fixture')
-Check @('--seeded=only', 'Solo', '-s') @() @() 0 -NoNotebook -ExpectedOutput @('Solo')
-Check @('--seeded') @() $defaultTerms 1 -ExpectedOutput @('# Fixture')
+Check @('Explicit', '-s', 'rcfiles', 'folders') @() (Distinct (@('Explicit') + $allNotebookTerms)) 1 -ExpectedOutput @('# Fixture')
+Check @('Explicit', '--source', 'rcfiles', '--source', 'folders') @() (Distinct (@('Explicit') + $allNotebookTerms)) 1 -ExpectedOutput @('# Fixture')
+Check @('--seeded', 'Solo', '-s') @() (Distinct (@('Solo') + $allNotebookTerms)) 1 -ExpectedOutput @('# Fixture')
+Check @('--seeded', 'Solo', '-s', 'folders') @() (Distinct (@('Solo') + $folderTerms)) 1 -ExpectedOutput @('# Fixture')
+Check @('--seeded', 'Solo') @() @('Solo') 0 -ExpectedOutput @('# Fixture')
+Check @('-s', 'rcfiles', '-s', 'folders') @() $allNotebookTerms 1 -ExpectedOutput @('# Fixture')
+
 $global:configs = @{}
-Check @('-s', 'rcfiles', '-s', 'folders') @() $defaultTerms 1 -ExpectedOutput @('# Fixture')
-# Invalid JSON fails before notebook access. Use child processes because about exits.
+Check @('-s', 'rcfiles', '-s', 'folders') @() $folderTerms 1 -ExpectedOutput @('# Fixture')
+Check @('-s') @() $folderTerms 1 -ExpectedOutput @('# Fixture')
+
 foreach ($raw in @('bad JSON', 'null', '{}', '"String"', '[1]', '["Valid",null]')) {
   $result = @(& pwsh -NoProfile -File $about --terms $raw 2>&1)
   if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'JSON array of strings') {
@@ -84,5 +93,5 @@ foreach ($raw in @('bad JSON', 'null', '{}', '"String"', '[1]', '["Valid",null]'
 $result = @(& pwsh -NoProfile -File $about --source bad 2>&1)
 if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'rcfiles and folders') { throw 'Invalid source was not rejected' }
 $result = @(& pwsh -NoProfile -File $about -s terms 2>&1)
-if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'rcfiles and folders') { throw 'Reserved terms source was not rejected' }
-'PASS: source selection, seeded formatting, default all sources, invalid formats and JSON'
+if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'rcfiles and folders') { throw 'Reserved source was not rejected' }
+'PASS: source selection, seeded formatting, default terms-only, invalid formats and JSON'

@@ -203,13 +203,13 @@ Existing `--no-ntabout` and `--continue` behavior still applies.
 - Positional and pipeline terms are always included.
 - `--terms '["What","Not"]'` prepends JSON-array terms into that same source.
 - `-s` / `--source` are repeatable tail flags that add notebook sources after all terms.
-- With no `-s`, `rcfiles` and `folders` are included; `-s` by itself means no notebook sources.
+- With no `-s`, only the names/terms are used; bare `-s` means all notebook sources.
 
 The notebook sources are `rcfiles` and `folders`. They combine in that order,
 trimming blanks and keeping the first occurrence of each term. For example,
-`nt about -s rcfiles` expands terms and config terms but skips folder terms,
-while `nt about -s folders` uses only folder terms. `nt about -s rcfiles folders`
-includes both notebook sources.
+`nt about Explicit -s rcfiles` expands the explicit names plus config terms,
+while `nt about Explicit -s folders` uses the explicit names plus folder terms.
+`nt about Explicit -s rcfiles folders` includes both notebook sources.
 
 `--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
 seed terms are shown before prerequisite expansion. The default `omit` mode hides
@@ -220,10 +220,10 @@ add a blank line, `↓↓↓`, and a blank line before the expanded content. The
 `--seeded=omit`, `--seeded=wide`, `--seeded=list`, and `--seeded=only` forms are
 also supported. Without this flag, output is unchanged.
 
-Pi always passes `--seeded wide` and forwards `--terms`; it no longer needs
-separate source flags. There is no separate JavaScript collector or bridge. Pi
-retains the outcome marker (`✅` or `❌`) and places PowerShell's output
-immediately after it; the terms tool also requests `--seeded wide`.
+Pi always passes `--seeded wide` and `-s`, and forwards `--terms`; it no longer
+needs separate source flags. There is no separate JavaScript collector or bridge.
+Pi retains the outcome marker (`✅` or `❌`) and places PowerShell's output
+immediately after it; the terms tool also requests `--seeded wide -s`.
 
 ### Generating `AGENTS.md`
 
