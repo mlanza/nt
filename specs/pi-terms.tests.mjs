@@ -6,7 +6,7 @@ import test from "node:test";
 const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const original = await readFile(adapterUrl, "utf8");
 
-async function fixture(raw, configs = {}, argv = []) {
+async function fixture(raw, configs = {}, argv = [], folders = {}, platform = process.platform) {
   // Virtual config files and mocked execution: never reads or writes real notes.
   const source = original
     .replace('import { Box, Text } from "@earendil-works/pi-tui";', "class Box {} class Text {}")
@@ -17,6 +17,7 @@ async function fixture(raw, configs = {}, argv = []) {
     `)
     .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
     .replace('import { Type } from "typebox";', 'const Type = { Object: (x) => x, Array: (x) => x, String: () => ({}) };')
+    .replaceAll("process.platform", JSON.stringify(platform))
     .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href))
     .replaceAll("argv = process.argv", `argv = ${JSON.stringify(["node", "pi", ...argv])}`);
   const { installNtAboutBootstrap: install } = await import(
@@ -25,6 +26,7 @@ async function fixture(raw, configs = {}, argv = []) {
   const flags = new Map();
   const handlers = new Map();
   const executions = [];
+  const folderCalls = [];
   const messages = [];
   const renderers = new Map();
   install({
@@ -32,13 +34,18 @@ async function fixture(raw, configs = {}, argv = []) {
     getFlag: (name) => name === "terms" ? raw : undefined,
     registerMessageRenderer: (type, renderer) => renderers.set(type, renderer),
     on: (name, handler) => handlers.set(name, handler),
-    async exec(command, args) {
+    async exec(command, args, options) {
+      if (!args.includes("about")) {
+        folderCalls.push({ command, args, options });
+        if (folders.error) throw new Error(folders.error);
+        return { code: 0, stdout: "", ...folders };
+      }
       executions.push(args.slice(args.indexOf("about") + 1));
       return { code: 0, stdout: "expanded" };
     },
     sendMessage: (message) => messages.push(message),
   });
-  return { flags, executions, messages, renderers,
+  return { flags, executions, folderCalls, messages, renderers,
     start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
 }
 
@@ -60,6 +67,7 @@ test("skipped bootstrap still registers the universal renderer for saved message
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     await f.start();
     assert.deepEqual(f.executions, []);
+    assert.deepEqual(f.folderCalls, []);
     assert.deepEqual(f.messages, []);
   }
 });
@@ -109,6 +117,54 @@ test("invalid JSON or non-string arrays report an error without execution", asyn
     assert.match(f.messages[0].content, /❌/);
     assert.match(f.messages[0].content, /--terms must be a JSON array of strings/);
   }
+});
+
+test("folders merges after CLI/config terms, keeping first occurrence without sorting", async () => {
+  const f = await fixture('["Zulu","@nt"]', { [configPath]: "Config\nZulu\n@parent" }, [],
+    { stdout: "@nt\r\n@child\r\n@parent\r\n@child\r\n\r\n" });
+  await f.start();
+  assert.deepEqual(f.executions, [["Zulu", "@nt", "Config", "@parent", "@child"]]);
+  assert.match(f.messages[0].content, /# folders\n@nt\r\n@child/);
+});
+
+test("folder-only startup runs about without CLI/config terms on both platforms", async () => {
+  for (const platform of ["win32", "linux"]) {
+    const f = await fixture(undefined, {}, [], { stdout: "@nt\n" }, platform);
+    await f.start();
+    assert.deepEqual(f.executions, [["@nt"]]);
+    assert.equal(f.folderCalls.length, 1);
+    const call = f.folderCalls[0];
+    assert.equal(call.options.cwd, process.cwd());
+    assert.ok(call.options.timeout > 0);
+    assert.equal(call.options.maxBuffer, 50 * 1024);
+    if (platform === "win32") {
+      assert.equal(call.command, "pwsh");
+      assert.deepEqual(call.args.slice(0, 2), ["-NoProfile", "-File"]);
+      assert.match(call.args[2], /folders\.ps1$/);
+    } else {
+      assert.match(call.command, /[/\\]bin[/\\]folders$/);
+      assert.deepEqual(call.args, []);
+    }
+  }
+});
+
+test("folders failures are visible but do not discard other sources", async () => {
+  for (const folders of [
+    { error: "pwsh missing" },
+    { code: 1, stderr: "bad cwd" },
+    { code: 143, killed: true, stdout: "@partial" },
+    { truncated: true, stdout: "@partial" },
+  ]) {
+    const f = await fixture('["What"]', {}, [], folders);
+    await f.start();
+    assert.deepEqual(f.executions, [["What"]]);
+    assert.match(f.messages[0].content, /⚠/);
+    assert.doesNotMatch(f.messages[0].content, /@partial/);
+  }
+  const empty = await fixture(undefined, {}, [], { error: "pwsh missing" });
+  await empty.start();
+  assert.deepEqual(empty.executions, []);
+  assert.match(empty.messages[0].content, /❌/);
 });
 
 test("reload/resume do not rerun bootstrap; new sessions do", async () => {

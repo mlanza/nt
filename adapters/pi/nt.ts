@@ -408,6 +408,17 @@ async function runNtAbout(
   return pi.exec("nt", ["about", ...terms], { signal });
 }
 
+async function runFolders(pi: ExtensionAPI, cwd: string, timeout: number) {
+  const binDir = path.join(adapterDir, "..", "..", "bin");
+  const result = process.platform === "win32"
+    ? await pi.exec("pwsh", ["-NoProfile", "-File", path.join(binDir, "folders.ps1")], { cwd, timeout, maxBuffer: 50 * 1024 })
+    : await pi.exec(path.join(binDir, "folders"), [], { cwd, timeout, maxBuffer: 50 * 1024 });
+  if (result.code !== 0 || result.killed || result.truncated) {
+    throw new Error(`folders failed (exit code ${result.code}): ${result.stderr || "terminated or incomplete output"}`);
+  }
+  return result.stdout;
+}
+
 async function startupBootstrap(
   pi: ExtensionAPI,
   ctx: { cwd?: string },
@@ -440,14 +451,23 @@ async function startupBootstrap(
     files = configResult.files.filter((file) => file.exists);
 
     const cliTerms = parseCliTerms(pi.getFlag("terms"));
-    if (configs.length === 0 && cliTerms.length === 0) return;
+    let folderOutput = "";
+    try {
+      folderOutput = await runFolders(pi, cwd, timeoutMs);
+    } catch (err) {
+      detail = `⚠ ${err instanceof Error ? err.message : String(err)}`;
+    }
 
-    terms = unique([...cliTerms, ...collectTerms(configs)]);
-    fileBodies = formatFileBodies(configs);
+    // Keep the first occurrence across sources; never sort the terms.
+    terms = unique([...cliTerms, ...collectTerms(configs), ...parseTerms(folderOutput)]);
+    fileBodies = [formatFileBodies(configs), folderOutput.trim()
+      ? `# folders\n${trimOuterBlankLines(folderOutput)}`
+      : ""].filter(Boolean).join("\n\n");
+    if (configs.length === 0 && terms.length === 0 && !detail) return;
 
     if (terms.length === 0) {
       success = false;
-      detail = "No non-empty terms were found in .ntaboutrc files.";
+      detail = [detail, "No non-empty bootstrap terms were found."].filter(Boolean).join("\n");
       exitCode = 1;
     } else {
       const timeoutController = new AbortController();
@@ -521,7 +541,7 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
   });
 
   pi.registerFlag("no-ntabout", {
-    description: "Disable .ntaboutrc bootstrap execution",
+    description: "Disable bootstrap from CLI terms, .ntaboutrc files, and folders",
     type: "boolean",
     default: false,
   });
