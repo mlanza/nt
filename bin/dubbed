@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+deno_bin="$(command -v deno || true)"
+if test -z "$deno_bin"; then
+  echo "dubbed: deno runtime not found." >&2
+  exit 127
+fi
+
+exec "$deno_bin" run --allow-run --allow-env "$(dirname -- "$0")/dubbed.js" "$@"
