@@ -31,7 +31,7 @@ async function fixture(raw, configs = {}, argv = [], folders = {}, platform = pr
   const renderers = new Map();
   install({
     registerFlag: (name, options) => flags.set(name, options),
-    getFlag: (name) => name === "terms" ? raw : undefined,
+    getFlag: (name) => name === "terms" ? raw : name === "folders" ? argv.includes("--folders") : undefined,
     registerMessageRenderer: (type, renderer) => renderers.set(type, renderer),
     on: (name, handler) => handlers.set(name, handler),
     async exec(command, args, options) {
@@ -63,7 +63,7 @@ test("registers a string flag and prepends/deduplicates CLI terms", async () => 
 
 test("skipped bootstrap still registers the universal renderer for saved messages", async () => {
   for (const flag of ["-c", "--continue", "--continue=true", "--no-ntabout"]) {
-    const f = await fixture('["What"]', {}, [flag]);
+    const f = await fixture('["What"]', {}, [flag, "--folders"]);
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     await f.start();
     assert.deepEqual(f.executions, []);
@@ -119,8 +119,20 @@ test("invalid JSON or non-string arrays report an error without execution", asyn
   }
 });
 
+test("folders is opt-in and defaults to false", async () => {
+  for (const raw of [undefined, '["What"]']) {
+    const f = await fixture(raw, {}, [], { stdout: "@ignored\n" });
+    assert.equal(f.flags.get("folders").type, "boolean");
+    assert.equal(f.flags.get("folders").default, false);
+    await f.start();
+    assert.deepEqual(f.folderCalls, []);
+    assert.deepEqual(f.executions, raw ? [["What"]] : []);
+    assert.ok(f.messages.every((message) => !message.content.includes("@ignored")));
+  }
+});
+
 test("folders merges after CLI/config terms, keeping first occurrence without sorting", async () => {
-  const f = await fixture('["Zulu","@nt"]', { [configPath]: "Config\nZulu\n@parent" }, [],
+  const f = await fixture('["Zulu","@nt"]', { [configPath]: "Config\nZulu\n@parent" }, ["--folders"],
     { stdout: "@nt\r\n@child\r\n@parent\r\n@child\r\n\r\n" });
   await f.start();
   assert.deepEqual(f.executions, [["Zulu", "@nt", "Config", "@parent", "@child"]]);
@@ -129,7 +141,7 @@ test("folders merges after CLI/config terms, keeping first occurrence without so
 
 test("folder-only startup runs about without CLI/config terms on both platforms", async () => {
   for (const platform of ["win32", "linux"]) {
-    const f = await fixture(undefined, {}, [], { stdout: "@nt\n" }, platform);
+    const f = await fixture(undefined, {}, ["--folders"], { stdout: "@nt\n" }, platform);
     await f.start();
     assert.deepEqual(f.executions, [["@nt"]]);
     assert.equal(f.folderCalls.length, 1);
@@ -155,13 +167,13 @@ test("folders failures are visible but do not discard other sources", async () =
     { code: 143, killed: true, stdout: "@partial" },
     { truncated: true, stdout: "@partial" },
   ]) {
-    const f = await fixture('["What"]', {}, [], folders);
+    const f = await fixture('["What"]', {}, ["--folders"], folders);
     await f.start();
     assert.deepEqual(f.executions, [["What"]]);
     assert.match(f.messages[0].content, /⚠/);
     assert.doesNotMatch(f.messages[0].content, /@partial/);
   }
-  const empty = await fixture(undefined, {}, [], { error: "pwsh missing" });
+  const empty = await fixture(undefined, {}, ["--folders"], { error: "pwsh missing" });
   await empty.start();
   assert.deepEqual(empty.executions, []);
   assert.match(empty.messages[0].content, /❌/);

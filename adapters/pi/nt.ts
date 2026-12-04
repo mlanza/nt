@@ -452,10 +452,12 @@ async function startupBootstrap(
 
     const cliTerms = parseCliTerms(pi.getFlag("terms"));
     let folderOutput = "";
-    try {
-      folderOutput = await runFolders(pi, cwd, timeoutMs);
-    } catch (err) {
-      detail = `⚠ ${err instanceof Error ? err.message : String(err)}`;
+    if (pi.getFlag("folders") === true) {
+      try {
+        folderOutput = await runFolders(pi, cwd, timeoutMs);
+      } catch (err) {
+        detail = `⚠ ${err instanceof Error ? err.message : String(err)}`;
+      }
     }
 
     // Keep the first occurrence across sources; never sort the terms.
@@ -538,6 +540,12 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
   pi.registerFlag("terms", {
     description: "JSON array of terms to prepend to .ntaboutrc bootstrap terms",
     type: "string",
+  });
+
+  pi.registerFlag("folders", {
+    description: "Include folder terms in startup bootstrap",
+    type: "boolean",
+    default: false,
   });
 
   pi.registerFlag("no-ntabout", {

@@ -198,6 +198,11 @@ bootstrap does nothing. Invalid JSON or non-string entries produce a bootstrap
 error without running `nt about`. Existing `--no-ntabout` and `--continue`
 behavior still applies.
 
+Folder terms are opt-in. Pass `pi --folders` to run the folder helper and append
+its terms after CLI and config terms, keeping the first occurrence of each.
+Without `--folders`, the folder helper is not run. `--no-ntabout` and
+`--continue` skip folder bootstrap too.
+
 ### Generating `AGENTS.md`
 
 You don’t have to write an epic `AGENTS.md`. If your Logseq pages are modular, conjure context when an activity comes up. I keep my `AGENTS.md` to the essentials:
