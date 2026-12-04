@@ -80,10 +80,9 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
-      const result = await runNtAbout(pi, terms, signal);
+      const result = await runNtAbout(pi, ["--seeded", ...terms], signal);
       const message = buildBootstrapMessage({
         success: result.code === 0,
-        terms,
         stdout: result.stdout,
         stderr: result.stderr,
         exitCode: result.code,
@@ -154,12 +153,6 @@ function getCollapsedPreview(lines: string[], limit: number) {
   const displayLines = lines.slice(0, safeLimit);
   const remaining = Math.max(0, lines.length - displayLines.length);
   return { displayLines, remaining };
-}
-
-function formatPromptSection(stdout: string, stderr: string) {
-  const out = trimOuterBlankLines(stdout);
-  const err = trimOuterBlankLines(stderr);
-  return [out, err].filter(Boolean).join("\n\n");
 }
 
 function splitMessage(content: string) {
@@ -239,7 +232,6 @@ function renderNtAboutMessage(
 
 function buildBootstrapMessage(params: {
   success: boolean;
-  terms: string[];
   stdout: string;
   stderr: string;
   exitCode: number;
@@ -247,22 +239,17 @@ function buildBootstrapMessage(params: {
 }) {
   const {
     success,
-    terms,
     stdout,
     stderr,
     exitCode,
     detail = "",
   } = params;
-  const header = `${success ? "✅" : "❌"}${
-    terms.length
-      ? ` ${terms.map((term) => (term.includes(" ") ? JSON.stringify(term) : term)).join(" ")}`
-      : ""
-  }${success ? "" : ` • exit code ${exitCode}`}`;
-  const sections = [header];
+  const header = `${success ? "✅" : "❌"}${success ? "" : ` • exit code ${exitCode}`}`;
+  const out = trimOuterBlankLines(stdout);
+  const sections = [out ? `${header} ${out}` : header];
   if (detail) sections.push(detail);
-
-  const output = formatPromptSection(stdout, stderr);
-  if (output) sections.push("", "↓↓↓", "", output);
+  const err = trimOuterBlankLines(stderr);
+  if (err) sections.push("", err);
 
   return sections.join("\n");
 }
@@ -311,6 +298,7 @@ async function startupBootstrap(
   let detail = "";
   const rawTerms = pi.getFlag("terms");
   const args = [
+    "--seeded",
     "--rcfiles",
     ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
     ...(pi.getFlag("folders") === true ? ["--folders"] : []),
@@ -344,7 +332,6 @@ async function startupBootstrap(
 
   const message = buildBootstrapMessage({
     success,
-    terms: [],
     stdout: stdoutContent,
     stderr: stderrContent,
     exitCode,

@@ -26,10 +26,13 @@ function nt {
   }
 }
 function Check {
-  param([string[]]$Options, [string[]]$Pipeline, [string[]]$Expected, [int]$FolderCalls = 0)
+  param([string[]]$Options, [string[]]$Pipeline, [string[]]$Expected, [int]$FolderCalls = 0, [string[]]$ExpectedOutput)
   $global:topicFeeds = @()
   $global:folderCalls = 0
   $output = if ($Pipeline.Count) { @($Pipeline | & $about @Options) } else { @(& $about @Options) }
+  if ($PSBoundParameters.ContainsKey('ExpectedOutput') -and ($output -join "`n") -cne ($ExpectedOutput -join "`n")) {
+    throw "Wrong output: $($output -join '|')"
+  }
   if ($global:folderCalls -ne $FolderCalls) { throw 'Wrong folder call count' }
   if ($Expected.Count) {
     if (($global:topicFeeds[0] -join '|') -cne ($Expected -join '|')) {
@@ -62,6 +65,14 @@ Check @('--rcfiles') @() $rcTerms
 Check @('--folders') @() @('@folder', 'Duplicate') 1
 Check @('Explicit', '--folders') @() @('Explicit', '@folder', 'Duplicate') 1
 Check @('--terms=["CLI","Duplicate"]', 'Explicit', '--rcfiles', '--folders') @('Piped') (@('CLI', 'Duplicate', 'Piped', 'Explicit') + $expectedConfigs + @('@folder')) 1
+$allSeeds = @('CLI', 'Duplicate', 'Piped', 'Explicit') + $expectedConfigs + @('@folder')
+Check @('--seeded', '--terms=["CLI","Duplicate"]', 'Explicit', '--rcfiles', '--folders') @('Piped') $allSeeds 1 -ExpectedOutput @(($allSeeds -join ' '), '', '↓↓↓', '', '# Fixture')
+Check @('--seeded', '--terms=["Two words","One","Two words"]') @() @('Two words', 'One') -ExpectedOutput @('"Two words" One', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded=wide', 'Solo') @() @('Solo') -ExpectedOutput @('Solo', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded', 'list', '--terms=["Two words","One"]') @() @('Two words', 'One') -ExpectedOutput @('Two words', 'One', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded=list', 'Solo') @() @('Solo') -ExpectedOutput @('Solo', '', '↓↓↓', '', '# Fixture')
+Check @('Solo') @() @('Solo') -ExpectedOutput @('# Fixture')
+Check @('--seeded') @() @() -ExpectedOutput @()
 $global:configs = @{}
 Check @('--rcfiles') @() @()
 # Invalid JSON fails before notebook access. Use child processes because about exits.
@@ -71,4 +82,6 @@ foreach ($raw in @('bad JSON', 'null', '{}', '"String"', '[1]', '["Valid",null]'
     throw "Invalid terms were not rejected: $raw"
   }
 }
-'PASS: opt-in rcfiles/folders, JSON validation, positional/pipeline terms, ordering, deduplication, empty input'
+$result = @(& pwsh -NoProfile -File $about --seeded=bad 2>&1)
+if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'list or wide') { throw 'Invalid seeded format was not rejected' }
+'PASS: source ordering/deduplication, seeded wide/list/default formatting, separator, no-flag/empty output, invalid formats and JSON'

@@ -45,7 +45,7 @@ test("Pi always requests rcfiles and forwards terms/folders without sourcing the
       assert.equal(f.executions.length, 1);
       const call = f.executions[0];
       assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-        "--rcfiles", "--terms", '["Two words","What"]', ...(folders ? ["--folders"] : []),
+        "--seeded", "--rcfiles", "--terms", '["Two words","What"]', ...(folders ? ["--folders"] : []),
       ]);
       assert.equal(call.command, platform === "win32" ? "deno" : "nt");
       assert.equal(call.options.cwd, process.cwd());
@@ -55,13 +55,13 @@ test("Pi always requests rcfiles and forwards terms/folders without sourcing the
   }
 });
 
-test("omitted terms and folders forward only rcfiles; folders defaults off", async () => {
+test("omitted terms and folders request seeds and rcfiles; folders defaults off", async () => {
   const f = await fixture();
   await f.start();
   assert.equal(f.flags.get("terms").type, "string");
   assert.equal(f.flags.get("folders").default, false);
   const args = f.executions[0].args;
-  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--rcfiles"]);
+  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "--rcfiles"]);
 });
 
 test("script owns JSON validation; Pi forwards malformed values unchanged", async () => {
@@ -70,6 +70,14 @@ test("script owns JSON validation; Pi forwards malformed values unchanged", asyn
   assert.ok(f.executions[0].args.includes("bad JSON"));
   assert.match(f.messages[0].content, /❌/);
   assert.match(f.messages[0].content, /JSON array/);
+});
+
+test("PowerShell seeds follow outcome marker without duplicate formatting", async () => {
+  const stdout = 'What "Two words"\n\n↓↓↓\n\n# Expanded';
+  const f = await fixture({ result: { code: 0, stdout, stderr: "" } });
+  await f.start();
+  assert.equal(f.messages[0].content, `✅ ${stdout}\n\n`);
+  assert.equal((f.messages[0].content.match(/↓↓↓/g) ?? []).length, 1);
 });
 
 test("empty successful output creates no context message", async () => {

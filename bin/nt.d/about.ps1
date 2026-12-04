@@ -10,12 +10,20 @@ try {
   $omit = @()
   $folders = $false
   $rcfiles = $false
+  $seeded = $null
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
     if ($arg -eq '--folders') {
       $folders = $true
     } elseif ($arg -eq '--rcfiles') {
       $rcfiles = $true
+    } elseif ($arg -eq '--seeded' -or $arg -like '--seeded=*') {
+      $seeded = if ($arg -eq '--seeded') {
+        if ($i + 1 -lt $args.Count -and $args[$i + 1] -in @('list', 'wide')) {
+          $args[++$i]
+        } else { 'wide' }
+      } else { $arg.Substring('--seeded='.Length) }
+      if ($seeded -notin @('list', 'wide')) { throw '--seeded must be list or wide.' }
     } elseif ($arg -eq '--terms' -or $arg -like '--terms=*') {
       $raw = if ($arg -eq '--terms') {
         if ($i + 1 -ge $args.Count) { throw '--terms requires a JSON array of strings.' }
@@ -81,6 +89,19 @@ try {
   $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $topics = @($topics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $seen.Add($_) })
   if (-not $topics.Count) { return }
+  if ($null -ne $seeded) {
+    $seededTerms = @($topics)
+    if ($seeded -eq 'list') {
+      $seededTerms
+    } else {
+      ($seededTerms | ForEach-Object {
+        if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
+      }) -join ' '
+    }
+    ''
+    '↓↓↓'
+    ''
+  }
   $prereqs = $topics | nt prereq | nt seen
   $body = $topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
   $body

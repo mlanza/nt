@@ -217,9 +217,18 @@ occurrence of each term. Both source switches are off by default; bare
 `nt about` produces no output. For example, `nt about --rcfiles --folders`
 expands config and folder terms.
 
-Pi always passes `--rcfiles`, forwards `--terms` and optional `--folders`,
+`--seeded [wide|list]` prints the consolidated, deduplicated seed terms before
+prerequisite expansion. The default `wide` format uses one space-separated line,
+quoting terms containing whitespace; `list` prints one term per line. Both add
+a blank line, `↓↓↓`, and a blank line before the expanded content. The equivalent
+`--seeded=wide` and `--seeded=list` forms are also supported. Without this flag,
+output is unchanged.
+
+Pi always passes `--seeded` and `--rcfiles`, forwards `--terms` and optional `--folders`,
 and handles only invocation, timeout, and session display. There is no separate
-JavaScript collector or bridge.
+JavaScript collector or bridge. Pi retains the outcome marker (`✅` or `❌`)
+and places PowerShell's output immediately after it; the terms tool also requests
+`--seeded`.
 
 ### Generating `AGENTS.md`
 
