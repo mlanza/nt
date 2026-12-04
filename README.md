@@ -195,13 +195,31 @@ CLI terms come first; duplicates are removed, keeping the first occurrence.
 Omitting `--terms` or passing `[]` leaves the config terms unchanged. CLI terms
 also work without any `.ntaboutrc` files. With neither terms nor configs, the
 bootstrap does nothing. Invalid JSON or non-string entries produce a bootstrap
-error without running `nt about`. Existing `--no-ntabout` and `--continue`
+error before any notebook expansion. Existing `--no-ntabout` and `--continue`
 behavior still applies.
 
 Folder terms are opt-in. Pass `pi --folders` to run the folder helper and append
 its terms after CLI and config terms, keeping the first occurrence of each.
 Without `--folders`, the folder helper is not run. `--no-ntabout` and
 `--continue` skip folder bootstrap too.
+
+#### Source selection in PowerShell
+
+`bin/nt.d/about.ps1` owns all term sourcing and expansion:
+
+- Positional and pipeline terms are used directly.
+- `--terms '["What","Not"]'` prepends JSON-array terms.
+- `--rcfiles` adds working-directory/ancestor/home `.ntaboutrc` terms.
+- `--folders` appends folder terms.
+
+The sources combine in that order, trimming blanks and keeping the first
+occurrence of each term. Both source switches are off by default; bare
+`nt about` produces no output. For example, `nt about --rcfiles --folders`
+expands config and folder terms.
+
+Pi always passes `--rcfiles`, forwards `--terms` and optional `--folders`,
+and handles only invocation, timeout, and session display. There is no separate
+JavaScript collector or bridge.
 
 ### Generating `AGENTS.md`
 

@@ -6,10 +6,33 @@ try {
   . "$PSScriptRoot/libs/about-section.ps1"
   . "$PSScriptRoot/libs/shell-section.ps1"
   $topics = @($input)
+  $cliTerms = @()
   $omit = @()
+  $folders = $false
+  $rcfiles = $false
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
-    if ($arg -eq '--omit' -or $arg -like '--omit=*') {
+    if ($arg -eq '--folders') {
+      $folders = $true
+    } elseif ($arg -eq '--rcfiles') {
+      $rcfiles = $true
+    } elseif ($arg -eq '--terms' -or $arg -like '--terms=*') {
+      $raw = if ($arg -eq '--terms') {
+        if ($i + 1 -ge $args.Count) { throw '--terms requires a JSON array of strings.' }
+        $args[++$i]
+      } else {
+        $arg.Substring('--terms='.Length)
+      }
+      try {
+        $parsed = ConvertFrom-Json -InputObject $raw -NoEnumerate
+      } catch {
+        throw '--terms must be a JSON array of strings.'
+      }
+      if ($parsed -isnot [array] -or @($parsed | Where-Object { $_ -isnot [string] }).Count) {
+        throw '--terms must be a JSON array of strings.'
+      }
+      $cliTerms += $parsed
+    } elseif ($arg -eq '--omit' -or $arg -like '--omit=*') {
       $value = if ($arg -eq '--omit') {
         if ($i + 1 -ge $args.Count -or $args[$i + 1] -like '--*') {
           throw '--omit requires a section name or comma-separated section names.'
@@ -31,6 +54,33 @@ try {
       $topics += $arg
     }
   }
+  # Each source is opt-in; all source selection belongs to this script.
+  $topics = @($cliTerms) + @($topics)
+  if ($rcfiles) {
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $directory = [IO.DirectoryInfo]::new((Get-Location).Path)
+    while ($null -ne $directory) {
+      $config = Join-Path $directory.FullName '.ntaboutrc'
+      if ($paths.Add($config) -and (Test-Path -LiteralPath $config -PathType Leaf)) {
+        $topics += @(Get-Content -LiteralPath $config)
+      }
+      $directory = $directory.Parent
+    }
+    $config = Join-Path $HOME '.ntaboutrc'
+    if ($paths.Add($config) -and (Test-Path -LiteralPath $config -PathType Leaf)) {
+      $topics += @(Get-Content -LiteralPath $config)
+    }
+  }
+  if ($folders) {
+    try {
+      $topics += @(& "$PSScriptRoot/../folders.ps1")
+    } catch {
+      [Console]::Error.WriteLine("⚠ folders failed: $($_.Exception.Message)")
+    }
+  }
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $topics = @($topics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $seen.Add($_) })
+  if (-not $topics.Count) { return }
   $prereqs = $topics | nt prereq | nt seen
   $body = $topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
   $body

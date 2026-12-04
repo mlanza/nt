@@ -1,10 +1,7 @@
 import { truncateHead, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
-import { access, readFile } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import * as path from "path";
-import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "url";
 
@@ -87,8 +84,6 @@ export function installNtTermsTool(pi: ExtensionAPI) {
       const message = buildBootstrapMessage({
         success: result.code === 0,
         terms,
-        files: [],
-        fileBodies: "",
         stdout: result.stdout,
         stderr: result.stderr,
         exitCode: result.code,
@@ -124,27 +119,8 @@ export function installNtTermsTool(pi: ExtensionAPI) {
 const NTABOUT_MESSAGE_TYPE = "nt-about-bootstrap";
 const NTABOUT_COLLAPSED_LINES_DEFAULT = 1;
 
-async function existsFile(filePath: string) {
-  try {
-    await access(filePath, fsConstants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function unique(items: string[]) {
   return [...new Set(items)];
-}
-
-function toHomeTilde(filePath: string) {
-  const home = path.resolve(os.homedir());
-  const resolved = path.resolve(filePath);
-  if (resolved === home) return "~";
-  if (resolved.startsWith(`${home}${path.sep}`)) {
-    return `~${resolved.slice(home.length)}`;
-  }
-  return resolved;
 }
 
 function trimOuterBlankLines(text: string) {
@@ -178,94 +154,6 @@ function getCollapsedPreview(lines: string[], limit: number) {
   const displayLines = lines.slice(0, safeLimit);
   const remaining = Math.max(0, lines.length - displayLines.length);
   return { displayLines, remaining };
-}
-
-function parseTerms(raw: string) {
-  return trimOuterBlankLines(raw)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
-function parseCliTerms(raw: unknown): string[] {
-  if (raw === undefined) return [];
-  const message = '--terms must be a JSON array of strings (e.g. ["What","Not"]).';
-  if (typeof raw !== "string") throw new Error(message);
-  let terms: unknown;
-  try {
-    terms = JSON.parse(raw);
-  } catch {
-    throw new Error(message);
-  }
-  if (!Array.isArray(terms) || !terms.every((term) => typeof term === "string")) {
-    throw new Error(message);
-  }
-  return terms.map((term) => term.trim()).filter(Boolean);
-}
-
-function getAncestorDirs(cwd: string) {
-  const roots: string[] = [];
-  let current = path.resolve(cwd);
-
-  while (true) {
-    roots.push(current);
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-
-  return roots;
-}
-
-function candidateConfigPaths(cwd: string) {
-  const home = path.resolve(os.homedir());
-  const candidates = getAncestorDirs(cwd).map((dir) =>
-    path.join(dir, ".ntaboutrc")
-  );
-  candidates.push(path.join(home, ".ntaboutrc"));
-  return unique(candidates.map((filePath) => path.resolve(filePath)));
-}
-
-async function locateConfigs(cwd: string) {
-  const candidates = candidateConfigPaths(cwd);
-  const files: { path: string; exists: boolean; raw: string }[] = [];
-
-  for (const filePath of candidates) {
-    const exists = await existsFile(filePath);
-    const raw = exists ? await readFile(filePath, "utf8") : "";
-    files.push({ path: filePath, exists, raw });
-  }
-
-  const configs = files.filter((file) => file.exists).map((file) => ({
-    path: file.path,
-    raw: file.raw,
-  }));
-  return { candidates, files, configs };
-}
-
-function collectTerms(configs: { path: string; raw: string }[]) {
-  const seen = new Set<string>();
-  const orderedTerms: string[] = [];
-
-  for (const config of configs) {
-    for (const term of parseTerms(config.raw)) {
-      if (seen.has(term)) continue;
-      seen.add(term);
-      orderedTerms.push(term);
-    }
-  }
-
-  return orderedTerms;
-}
-
-function formatFileList(files: { path: string }[]) {
-  return files.map((file) => `✅ ${toHomeTilde(file.path)}`).join("\n");
-}
-
-function formatFileBodies(configs: { raw: string }[]) {
-  return configs.map((config) => trimOuterBlankLines(config.raw)).filter(
-    Boolean,
-  ).join("\n\n");
 }
 
 function formatPromptSection(stdout: string, stderr: string) {
@@ -352,8 +240,6 @@ function renderNtAboutMessage(
 function buildBootstrapMessage(params: {
   success: boolean;
   terms: string[];
-  files: { path: string }[];
-  fileBodies: string;
   stdout: string;
   stderr: string;
   exitCode: number;
@@ -362,8 +248,6 @@ function buildBootstrapMessage(params: {
   const {
     success,
     terms,
-    files,
-    fileBodies,
     stdout,
     stderr,
     exitCode,
@@ -377,11 +261,6 @@ function buildBootstrapMessage(params: {
   const sections = [header];
   if (detail) sections.push(detail);
 
-  const fileList = formatFileList(files);
-  if (fileList) sections.push(fileList);
-
-  if (fileBodies) sections.push("", fileBodies);
-
   const output = formatPromptSection(stdout, stderr);
   if (output) sections.push("", "↓↓↓", "", output);
 
@@ -392,6 +271,7 @@ async function runNtAbout(
   pi: ExtensionAPI,
   terms: string[],
   signal: AbortSignal | undefined,
+  cwd?: string,
 ) {
   // Windows cannot directly spawn the nt batch shim or honor its shebang.
   if (process.platform === "win32") {
@@ -403,20 +283,9 @@ async function runNtAbout(
       ntScript,
       "about",
       ...terms,
-    ], { signal });
+    ], { signal, cwd });
   }
-  return pi.exec("nt", ["about", ...terms], { signal });
-}
-
-async function runFolders(pi: ExtensionAPI, cwd: string, timeout: number) {
-  const binDir = path.join(adapterDir, "..", "..", "bin");
-  const result = process.platform === "win32"
-    ? await pi.exec("pwsh", ["-NoProfile", "-File", path.join(binDir, "folders.ps1")], { cwd, timeout, maxBuffer: 50 * 1024 })
-    : await pi.exec(path.join(binDir, "folders"), [], { cwd, timeout, maxBuffer: 50 * 1024 });
-  if (result.code !== 0 || result.killed || result.truncated) {
-    throw new Error(`folders failed (exit code ${result.code}): ${result.stderr || "terminated or incomplete output"}`);
-  }
-  return result.stdout;
+  return pi.exec("nt", ["about", ...terms], { signal, cwd });
 }
 
 async function startupBootstrap(
@@ -430,9 +299,6 @@ async function startupBootstrap(
   if (!shouldRunBootstrap) return;
 
   const cwd = ctx.cwd || process.cwd();
-  const configResult = await locateConfigs(cwd);
-  const configs = configResult.configs;
-
   const timeoutSeconds = Number(process.env.NTABOUT_TIMEOUT);
   const timeoutMs = Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 &&
       timeoutSeconds * 1000 <= 2_147_483_647
@@ -442,87 +308,43 @@ async function startupBootstrap(
   let stdoutContent = "";
   let stderrContent = "";
   let success = true;
-  let terms: string[] = [];
-  let fileBodies = "";
-  let files: { path: string }[] = [];
   let detail = "";
+  const rawTerms = pi.getFlag("terms");
+  const args = [
+    "--rcfiles",
+    ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
+    ...(pi.getFlag("folders") === true ? ["--folders"] : []),
+  ];
+
+  const timeoutController = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    timeoutController.abort(new Error(`nt about timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
 
   try {
-    files = configResult.files.filter((file) => file.exists);
-
-    const cliTerms = parseCliTerms(pi.getFlag("terms"));
-    let folderOutput = "";
-    if (pi.getFlag("folders") === true) {
-      try {
-        folderOutput = await runFolders(pi, cwd, timeoutMs);
-      } catch (err) {
-        detail = `⚠ ${err instanceof Error ? err.message : String(err)}`;
-      }
-    }
-
-    // Keep the first occurrence across sources; never sort the terms.
-    terms = unique([...cliTerms, ...collectTerms(configs), ...parseTerms(folderOutput)]);
-    fileBodies = [formatFileBodies(configs), folderOutput.trim()
-      ? `# folders\n${trimOuterBlankLines(folderOutput)}`
-      : ""].filter(Boolean).join("\n\n");
-    if (configs.length === 0 && terms.length === 0 && !detail) return;
-
-    if (terms.length === 0) {
-      success = false;
-      detail = [detail, "No non-empty bootstrap terms were found."].filter(Boolean).join("\n");
-      exitCode = 1;
-    } else {
-      const timeoutController = new AbortController();
-      const timeoutHandle = setTimeout(() => {
-        timeoutController.abort(
-          new Error(`nt about timed out after ${timeoutMs}ms`),
-        );
-      }, timeoutMs);
-
-      try {
-        const execResult = await runNtAbout(
-          pi,
-          terms,
-          timeoutController.signal,
-        );
-        exitCode =
-          (execResult as { code?: number; exitCode?: number }).code ??
-            (execResult as { exitCode?: number }).exitCode ?? 0;
-        stdoutContent = (execResult as { stdout?: string }).stdout ?? "";
-        stderrContent = (execResult as { stderr?: string }).stderr ?? "";
-        // exec may return a termination code rather than throw on abort.
-        if (timeoutController.signal.aborted) {
-          exitCode = 124;
-          detail = `nt about timed out after ${timeoutMs / 1000} seconds (NTABOUT_TIMEOUT).`;
-        }
-        success = exitCode === 0;
-      } catch (err) {
-        const errorText = err instanceof Error ? err.message : String(err);
-        const wasTimeout = timeoutController.signal.aborted;
-        exitCode = wasTimeout ? 124 : 1;
-        if (wasTimeout) {
-          detail = `nt about timed out after ${timeoutMs / 1000} seconds (NTABOUT_TIMEOUT).`;
-        } else {
-          stderrContent = errorText;
-        }
-        success = false;
-      } finally {
-        clearTimeout(timeoutHandle);
-      }
-    }
+    const result = await runNtAbout(pi, args, timeoutController.signal, cwd);
+    exitCode = result.code;
+    stdoutContent = result.stdout ?? "";
+    stderrContent = result.stderr ?? "";
+    success = exitCode === 0;
   } catch (err) {
-    const errorText = err instanceof Error ? err.message : String(err);
-    success = false;
     exitCode = 1;
-    detail = detail || errorText;
-    stderrContent = stderrContent || errorText;
+    stderrContent = err instanceof Error ? err.message : String(err);
+    success = false;
+  } finally {
+    clearTimeout(timeoutHandle);
   }
+  if (timeoutController.signal.aborted) {
+    exitCode = 124;
+    success = false;
+    detail = `nt about timed out after ${timeoutMs / 1000} seconds (NTABOUT_TIMEOUT).`;
+  }
+
+  if (success && !stdoutContent.trim() && !stderrContent.trim()) return;
 
   const message = buildBootstrapMessage({
     success,
-    terms,
-    files,
-    fileBodies,
+    terms: [],
     stdout: stdoutContent,
     stderr: stderrContent,
     exitCode,
