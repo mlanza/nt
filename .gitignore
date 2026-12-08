@@ -5,3 +5,5 @@ node_modules
 .vscode
 synapse-link.jsonl
 .DS_Store
+
+.env.*
