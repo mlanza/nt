@@ -122,7 +122,7 @@ Set these env vars:
 
 * **LOGSEQ_REPO** - path to the Logseq repo
 * **LOGSEQ_ENDPOINT** - HTTP API endpoint (default is http://127.0.0.1:12315/api)
-* **LOGSEQ_API_SERVER_TOKEN** - a token you configured for the HTTP API
+* **LOGSEQ_TOKEN** - a token you configured for the HTTP API
 * **NOTE_CONFIG** - path to optional config (e.g., `~/.config/nt/config.toml`)
 
 The config file, in addition to providing an alternate means to setting `repo`, `endpoint`, and `token`, is useful for [content filtering](#content-filtering).
