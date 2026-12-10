@@ -1422,12 +1422,12 @@ program
   }));
 
 program
-  .command('prompt')
-  .description(`Expands [[terms]] in a prompt, ignoring fenced code blocks ${PIPEABLE}`)
-  .example('Expand prompt', 'nt prompt "You are [[Coding]] a Sokoban game using [[Atomic]]."')
-  .example('Expand piped-in prompt', 'echo "You are [[Coding]] a Sokoban game using [[Atomic]]." | nt prompt')
-  .example('Pass transcript to expanded prompt and pass to agent', 'cat video-transcript.md | nt prompt "You are [[Extracting Wisdom]] from this transcript." | pi --print')
-  .example('Pass transcript to skill request and pass to agent', 'cat video-transcript.md | nt prompt --skill "Extracting Wisdom" | pi --print')
+  .command('expand')
+  .description(`Expands terms found in content omitting any within fenced code blocks ${PIPEABLE}`)
+  .example('Expand prompt', 'nt expand "You are [[Coding]] a Sokoban game using [[Atomic]]."')
+  .example('Expand piped-in prompt', 'echo "You are [[Coding]] a Sokoban game using [[Atomic]]." | nt expand')
+  .example('Pass transcript to expanded prompt and pass to agent', 'cat video-transcript.md | nt expand "You are [[Extracting Wisdom]] from this transcript." | pi --print')
+  .example('Pass transcript to skill request and pass to agent', 'cat video-transcript.md | nt expand --skill "Extracting Wisdom" | pi --print')
 
 program
   .command('prop')

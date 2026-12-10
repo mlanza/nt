@@ -57,7 +57,7 @@ Commands:
                                             them
   about, a        [name...]               - Retrieves content for terms and their prerequisites; supplied terms are included
                                             by default
-  prompt                                  - Expands [[terms]] in a prompt, ignoring fenced code blocks 📨
+  expand                                  - Expands [[terms]] in a prompt, ignoring fenced code blocks 📨
   prop            📥                      - Rewrite page properties
   parse           📥                      - Convert flat markdown to structured blocks
   stringify, str  📥                      - Convert structured blocks back to markdown
@@ -504,16 +504,16 @@ broad; each role provides a focused entry point.
 
 Prerequisites are how you engineer context once and rely on it everywhere. Every page that needs supporting concepts links to them with a `prerequisites` property, so when `nt about` or prompt expansion runs, the required layers arrive automatically. No guessing what background the agent needs; you define it once and prompt expansion conjures it for every session.
 
-The `nt prompt` command provides in the shell what the adapter provides in Pi:
+The `nt expand` command provides in the shell what the adapter provides in Pi:
 
 ```zsh
-nt prompt "You are [[Coding]] a Sokoban game using [[Atomic]]."
+nt expand "You are [[Coding]] a Sokoban game using [[Atomic]]."
 ```
 
 You can also supply one or more `--skill` flags, and `nt` crafts a prompt like `You are [[Extracting Wisdom]] and [[Taking Notes]].`
 
 ```zsh
-nt prompt --skill "Extracting Wisdom" --skill "Taking Notes"
+nt expand --skill "Extracting Wisdom" --skill "Taking Notes"
 ```
 
 The command recognizes terms. If it merely listed pages it’d call:

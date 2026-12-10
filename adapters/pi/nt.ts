@@ -44,18 +44,18 @@ export default function note(pi: ExtensionAPI) {
           "--allow-read",
           "--allow-env",
           ntScript,
-          "prompt",
+          "expand",
           text,
         ]
-        : ["prompt", text];
+        : ["expand", text];
       const result = await pi.exec(cmd, args, { timeout: 10000 });
       if (result.code !== 0) {
-        console.error(`[nt] prompt failed: ${result.stderr}`);
+        console.error(`[nt] expand failed: ${result.stderr}`);
         return { action: "continue" };
       }
       return { action: "transform", text: result.stdout || text };
     } catch (error) {
-      console.error(`[nt] prompt error: ${error}`);
+      console.error(`[nt] expand error: ${error}`);
       return { action: "continue" };
     }
   });

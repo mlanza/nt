@@ -34,7 +34,7 @@ export const NotePlugin = async ({ client, directory }) => {
           //log(directory, textPart.text);
 
           // Safe subprocess execution with proper stdio isolation
-          const proc = Bun.spawn(["nt", "prompt"], {
+          const proc = Bun.spawn(["nt", "expand"], {
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",

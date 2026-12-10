@@ -49,6 +49,7 @@ test("wikilinks retain expansion, including existing escape/fence handling", asy
   const f = fixture();
   for (const text of ["Explain [[Soul]]", "[[One]] and [[Two]]", "[[[Soul]]]", "```\n[[Soul]]\n```", "#[[Soul]]"]) {
     assert.deepEqual(await f.input({ text, source: "interactive" }), { action: "transform", text: "expanded" });
+    assert.equal(f.executions.at(-1)[1].at(-2), "expand");
     assert.equal(f.executions.at(-1)[1].at(-1), text);
   }
   assert.equal(f.executions.length, 5);
