@@ -5,6 +5,66 @@ $PSNativeCommandUseErrorActionPreference = $true
 try {
   . "$PSScriptRoot/libs/about-section.ps1"
   . "$PSScriptRoot/libs/shell-section.ps1"
+  . "$PSScriptRoot/libs/about-cache.ps1"
+
+  function Invoke-AboutRender {
+    param(
+      [string[]]$Topics,
+      [string[]]$Omit,
+      [string]$Seeded
+    )
+
+    & {
+      $prereqs = $Topics | nt prereq | nt seen
+      $body = $Topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
+      $body
+
+      if ($null -ne $Seeded) {
+        $seededTerms = @($Topics)
+        if ($Seeded -ne 'omit') {
+          if ($Seeded -eq 'list') {
+            $seededTerms
+          } else {
+            ($seededTerms | ForEach-Object {
+              if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
+            }) -join ' '
+          }
+          if ($Seeded -eq 'only') { return }
+          ''
+          '↓↓↓'
+          ''
+        }
+      }
+
+      Write-AboutSection -Omit ('Skills' -in $Omit) -Build {
+        $skills = @($body | nt fprops skills --list | nt seen)
+        if (-not $skills.Count) { return }
+        $content = @($skills | sort | nt props tags description -r description --heading=2)
+        if ($content.Count) {
+          @{ Title = 'Skills'; Body = { $content }.GetNewClosure() }
+        }
+      }
+
+      Write-AboutSection -Omit ('See Also' -in $Omit) -Build {
+        $wikilinks = @($body | nt fprops skills prerequisites --not | nt wikilinks | nt seen)
+        # Empty native pipelines fall back to positional arguments, not an empty query.
+        if (-not $wikilinks.Count) { return }
+        $mentioned = @($wikilinks | nt n --unaliased | Where-Object { $_ -notin ($Topics + $prereqs) })
+        if (-not $mentioned.Count) { return }
+        $content = @($mentioned | sort | nt props tags description -r description --heading=2)
+        if ($content.Count) {
+          @{ Title = 'See Also'; Body = { $content }.GetNewClosure() }
+        }
+      }
+
+      Write-AboutSection -Omit ('Shell' -in $Omit) -Build {
+        $commands = @($body | nt shell)
+        if ($commands.Count) {
+          @{ Title = "Shell ($($commands.Count))"; Body = { Write-ShellCommands -Commands $commands }.GetNewClosure() }
+        }
+      }
+    }
+  }
 
   $inputTerms = @($input)
   $cliTerms = @()
@@ -12,6 +72,7 @@ try {
   $sourceNames = @()
   $sourceMode = $false
   $seeded = $null
+  $cacheBust = $false
 
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
@@ -34,6 +95,10 @@ try {
       throw '--source must be last and followed only by source names.'
     } elseif ($sourceMode) {
       $sourceNames += $arg
+    } elseif ($arg -eq '--cache-bust') {
+      $cacheBust = $true
+    } elseif ($arg -like '--cache-bust=*') {
+      throw '--cache-bust does not take a value.'
     } elseif ($arg -eq '--seeded' -or $arg -like '--seeded=*') {
       $seeded = if ($arg -eq '--seeded') {
         if ($i + 1 -lt $args.Count -and $args[$i + 1] -in @('list', 'omit', 'only', 'wide')) {
@@ -123,52 +188,31 @@ try {
   $topics = @($topics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $seen.Add($_) })
   if (-not $topics.Count) { return }
 
-  if ($null -ne $seeded) {
-    $seededTerms = @($topics)
-    if ($seeded -ne 'omit') {
-      if ($seeded -eq 'list') {
-        $seededTerms
-      } else {
-        ($seededTerms | ForEach-Object {
-          if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
-        }) -join ' '
+  $cacheSpec = Get-AboutCacheSpec
+  $cacheKey = if ($cacheSpec) {
+    Get-AboutCacheKey -Topics $topics -Omit $omit -Seeded $seeded -Sources $selectedSources
+  } else { $null }
+  $cachePath = if ($cacheSpec) { Get-AboutCachePath -Root $cacheSpec.Root -Key $cacheKey } else { $null }
+  if ($cacheSpec) {
+    if ($cacheBust) {
+      Clear-AboutCacheAll -Root $cacheSpec.Root
+    } elseif (Test-AboutCacheFresh -Path $cachePath -Expire $cacheSpec.Expire) {
+      $cached = Read-AboutCache -Path $cachePath
+      if ($cached) {
+        $cached
+        return
       }
-      if ($seeded -eq 'only') { return }
-      ''
-      '↓↓↓'
-      ''
     }
   }
 
-  $prereqs = $topics | nt prereq | nt seen
-  $body = $topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
-  $body
+  $output = @(& Invoke-AboutRender -Topics $topics -Omit $omit -Seeded $seeded)
+  $output
 
-  Write-AboutSection -Omit ('Skills' -in $omit) -Build {
-    $skills = @($body | nt fprops skills --list | nt seen)
-    if (-not $skills.Count) { return }
-    $content = @($skills | sort | nt props tags description -r description --heading=2)
-    if ($content.Count) {
-      @{ Title = 'Skills'; Body = { $content }.GetNewClosure() }
-    }
-  }
-
-  Write-AboutSection -Omit ('See Also' -in $omit) -Build {
-    $wikilinks = @($body | nt fprops skills prerequisites --not | nt wikilinks | nt seen)
-    # Empty native pipelines fall back to positional arguments, not an empty query.
-    if (-not $wikilinks.Count) { return }
-    $mentioned = @($wikilinks | nt n --unaliased | Where-Object { $_ -notin ($topics + $prereqs) })
-    if (-not $mentioned.Count) { return }
-    $content = @($mentioned | sort | nt props tags description -r description --heading=2)
-    if ($content.Count) {
-      @{ Title = 'See Also'; Body = { $content }.GetNewClosure() }
-    }
-  }
-
-  Write-AboutSection -Omit ('Shell' -in $omit) -Build {
-    $commands = @($body | nt shell)
-    if ($commands.Count) {
-      @{ Title = "Shell ($($commands.Count))"; Body = { Write-ShellCommands -Commands $commands }.GetNewClosure() }
+  if ($cacheSpec) {
+    try {
+      Write-AboutCache -Path $cachePath -Lines $output
+    } catch {
+      # Cache is best-effort; rendering still succeeds without it.
     }
   }
 } catch [System.Management.Automation.NativeCommandExitException] {
