@@ -23,6 +23,8 @@ Description:
 
   A general-purpose tool for interacting with Logseq content.
 
+   Term is shorthand for page name. A page named "Coding" is referenced as [[Coding]] or #Coding.
+
    📨 = supply primary argument directly or pipe them in
    📥 = pipeline-only operations
 
@@ -34,26 +36,28 @@ Options:
 Commands:
 
   pages                                   - List pages
-  page, p         [name|datestamp]        - Get page 📨
+  page, p         [name|datestamp]        - Get content for a term 📨
   post            [name] [content]        - Sends content to page or, if omitted, to today's journal entry 📥
   write           <name>                  - Write page from stdin
   wipe            [name]                  - Wipe content, but not properties, from a page
   export          <name>                  - Export page content to destination
   tags, t         [tags...]               - List pages with all the given tags 📨
   has, h          [prop] [vals...]        - List pages having a given prop with value(s) 📨
-  prereq          [name]                  - Recursively list page prerequisites 📨
+  prereq          [name]                  - Recursively list prerequisite terms 📨
   path            [name]                  - The path to the page file 📨
-  props           [name] [properties...]  - Get page properties 📨
+  props           [name] [properties...]  - Get properties for a term 📨
   search, s       [term]                  - Search pages 📨
-  name, n         [id|name]               - Get page name as cased from page ID or case-insensitive name. 📨
-  alias           [alias]                 - Get page name from alias 📨
-  backlinks, b    [name]                  - List pages that link to a given page 📨
-  query, q        <query> [args...]       - Run query (default: Datalog; -s/--simple for simple queries) 📨
+  name, n         [id|name]               - Normalize a term from a page ID or case-insensitive reference. 📨
+  alias           [alias]                 - Resolve a term from an alias 📨
+  backlinks, b    [name]                  - List pages that reference a given term 📨
+  query, q        <query> [args...]       - Run query supplying args (default: Datalog) 📨
   list, l         [item...]               - List items
   day, d          [offset]                - Find date from offset 📨
-  skills                                  - List skills and their descriptions
-  about, a        [name...]               - Retrieves information about a topic including prequisites
-  prompt                                  - Expands wikilinks in a prompt, ignoring fenced code blocks 📨
+  shell                                   - Extract allowlisted commands from shell:: properties on stdin; does not execute
+                                            them
+  about, a        [name...]               - Retrieves content for terms and their prerequisites; supplied terms are included
+                                            by default
+  prompt                                  - Expands [[terms]] in a prompt, ignoring fenced code blocks 📨
   prop            📥                      - Rewrite page properties
   parse           📥                      - Convert flat markdown to structured blocks
   stringify, str  📥                      - Convert structured blocks back to markdown
@@ -61,9 +65,14 @@ Commands:
   exists          📥                      - Filters paths for existing files
   links           📥                      - Extracts links from content
   terms           📥                      - Extracts terms from [[...]] references in content
+  fprops          <properties...>         - Filter property lines from piped content
+  section         [tag]                   - Render descriptions of stdin terms, or include a tag page and list its tagged
+                                            pages
   sections        📥                      - Filter content by Markdown section names
-  clean           📥                      - Clean invisible and zero-width control characters
-  dirty           📥                      - Read-only text check (0 clean, 1 suspect, 2 failure)
+  clean           [rules...]              - UTF-8 stdin to cleaned stdout; optional rule names; diagnostics on stderr; see
+                                            nt clean --help
+  dirty           [rules...]              - UTF-8 stdin check: exit 0 clean, 1 suspect, 2 failure; optional rule names; see
+                                            nt dirty --help
   config                                  - Show configuration
 ```
 
