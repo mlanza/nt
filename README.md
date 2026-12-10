@@ -205,11 +205,10 @@ Existing `--no-ntabout` and `--continue` behavior still applies.
 - `-s` / `--source` are repeatable tail flags that add notebook sources after all terms.
 - With no `-s`, only the names/terms are used; bare `-s` means all notebook sources.
 
-The notebook sources are `rcfiles` and `folders`. They combine in that order,
-trimming blanks and keeping the first occurrence of each term. For example,
-`nt about Explicit -s rcfiles` expands the explicit names plus config terms,
-while `nt about Explicit -s folders` uses the explicit names plus folder terms.
-`nt about Explicit -s rcfiles folders` includes both notebook sources.
+The notebook source is `rcfiles`, which reads `.ntaboutrc` files, trimming
+blanks and keeping the first occurrence of each term. For example,
+`nt about Explicit -s rcfiles` expands the explicit names plus config terms.
+Bare `-s` selects this same source.
 
 `--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
 seed terms are shown before prerequisite expansion. The default `omit` mode hides
@@ -220,8 +219,7 @@ add a blank line, `↓↓↓`, and a blank line before the expanded content. The
 `--seeded=omit`, `--seeded=wide`, `--seeded=list`, and `--seeded=only` forms are
 also supported. Without this flag, output is unchanged.
 
-Pi always passes `--seeded wide` and `-s`, and forwards `--terms`; it no longer
-needs separate source flags. There is no separate JavaScript collector or bridge.
+Pi always passes `--seeded wide` and `-s rcfiles`, and forwards `--terms`. There is no separate JavaScript collector or bridge.
 Pi retains the outcome marker (`✅` or `❌`) and places PowerShell's output
 immediately after it; the terms tool also requests `--seeded wide -s`.
 

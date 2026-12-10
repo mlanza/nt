@@ -148,11 +148,11 @@ try {
   $topics = @($cliTerms) + @($inputTerms)
   $selectedSources = if ($sourceMode) {
     if (-not $sourceNames.Count) {
-      @('rcfiles', 'folders')
+      @('rcfiles')
     } else {
-      $allowed = @('rcfiles', 'folders')
+      $allowed = @('rcfiles')
       foreach ($source in $sourceNames) {
-        if ($source -notin $allowed) { throw "--source supports only rcfiles and folders: $source" }
+        if ($source -notin $allowed) { throw "--source supports only rcfiles: $source" }
       }
       @($allowed | Where-Object { $_ -in $sourceNames })
     }
@@ -173,14 +173,6 @@ try {
     $config = Join-Path $HOME '.ntaboutrc'
     if ($paths.Add($config) -and (Test-Path -LiteralPath $config -PathType Leaf)) {
       $topics += @(Get-Content -LiteralPath $config)
-    }
-  }
-
-  if ('folders' -in $selectedSources) {
-    try {
-      $topics += @(& "$PSScriptRoot/../folders.ps1")
-    } catch {
-      [Console]::Error.WriteLine("⚠ folders failed: $($_.Exception.Message)")
     }
   }
 

@@ -41,14 +41,14 @@ async function fixture({ terms, argv = [], platform = process.platform, result =
     start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
 }
 
-test("Pi requests wide seeded about with all sources", async () => {
+test("Pi requests wide seeded about with rcfiles", async () => {
   for (const platform of ["win32", "linux"]) {
     const f = await fixture({ terms: '["Two words","What"]', platform });
     await f.start();
     assert.equal(f.executions.length, 1);
     const call = f.executions[0];
     assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-      "--seeded", "wide", "--terms", '["Two words","What"]', "-s",
+      "--seeded", "wide", "--terms", '["Two words","What"]', "-s", "rcfiles",
     ]);
     assert.equal(call.command, platform === "win32" ? "deno" : "nt");
     assert.equal(call.options.cwd, process.cwd());
@@ -58,14 +58,14 @@ test("Pi requests wide seeded about with all sources", async () => {
   }
 });
 
-test("terms tool also requests all sources", async () => {
+test("terms tool also requests rcfiles", async () => {
   const f = await fixture();
   const tool = f.tools.get("terms");
   await tool.execute("tool-1", { terms: ["Two words", "What"] }, undefined);
   assert.equal(f.executions.length, 1);
   const call = f.executions[0];
   assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-    "--seeded", "wide", "Two words", "What", "-s",
+    "--seeded", "wide", "Two words", "What", "-s", "rcfiles",
   ]);
 });
 
@@ -74,7 +74,7 @@ test("omitted terms request only wide seeded output", async () => {
   await f.start();
   assert.equal(f.flags.get("terms").type, "string");
   const args = f.executions[0].args;
-  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide", "-s"]);
+  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide", "-s", "rcfiles"]);
 });
 
 test("script owns JSON validation; Pi forwards malformed values unchanged", async () => {
