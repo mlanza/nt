@@ -336,15 +336,28 @@ a custom `developer-skills` command could run:
 nt page Developer | nt fprops skills --list | nt section --title Skills --no-page
 ```
 
-The page and allowlist would contain only the wrapper command:
+The page's `shell::` property would invoke only the wrapper command:
 
 ```md
 shell:: `developer-skills`
 ```
 
+In `.shellrc`, add `["developer-skills"]` to the existing top-level `allow`
+array. For example, retaining the rules shown above:
+
 ```json
-{ "allow": [["developer-skills"]] }
+{
+  "allow": [
+    ["nt"],
+    ["save", "--help"],
+    ["you"],
+    ["browser", "--help"],
+    ["developer-skills"]
+  ]
+}
 ```
+
+The JSON belongs in `.shellrc`, not in the page.
 
 This lets trusted pipelines participate in context generation without allowing
 arbitrary pipelines in page properties. Review the wrapper's behavior before
