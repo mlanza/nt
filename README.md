@@ -140,7 +140,7 @@ Ensure `pwsh` and `deno` are installed.
 Run Logseq in Developer Mode.  Flip it on under `Settings > Advanced`.  Then enable the local HTTP API via the button in the upper right. You must [set up a token](https://wiki.jamesravey.me/books/software-misc/page/logseq-http-api).  This setup and tooling transforms Logseq into a lightweight MCP server.
 
 For UTF-8 inspection and cleanup with `nt dirty` and `nt clean`, see
-[Text hygiene](text-hygiene.md).
+[Text hygiene](docs/text-hygiene.md).
 
 ## Going Deeper
 
@@ -403,7 +403,7 @@ nt about "Committing Changes" --cache-bust
 I now use [rcfiles](#folder-specific-context-with-ntaboutrc) to for centrally maintained context. I write `AGENTS.md` only for context I want tied
 exclusively to the repository and made available to the public.
 
-See [Generating AGENTS.md](generating-agents-md.md) for the earlier
+See [Generating AGENTS.md](docs/generating-agents-md.md) for the earlier
 generated-context approach.
 
 ### Progressive Disclosure
