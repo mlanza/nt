@@ -4,7 +4,7 @@
   Expand wikilinks in a prompt using existing nt helpers.
 .DESCRIPTION
   Reads a prompt from an optional positional argument or stdin. When wikilinks
-  are detected through `nt wikilinks`, it appends an `---` section with the
+  are detected through `nt terms`, it appends an `---` section with the
   context pulled from `nt about --agent`. The section is only added when
   wikilinks are present.
 #>
@@ -61,7 +61,7 @@ $cleanPrompt = $prompt.TrimEnd("`r", "`n")
 if (-not $cleanPrompt.Trim()) {
   return
 }
-$wikilinks = @($cleanPrompt | nt wikilinks) |
+$wikilinks = @($cleanPrompt | nt terms) |
   ForEach-Object { $_.Trim() } |
   Where-Object { $_ } |
   Select-Object -Unique

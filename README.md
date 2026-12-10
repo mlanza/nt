@@ -60,7 +60,7 @@ Commands:
   seen            📥                      - Filters to seen lines
   exists          📥                      - Filters paths for existing files
   links           📥                      - Extracts links from content
-  wikilinks       📥                      - Extracts wikilinks from content
+  terms           📥                      - Extracts terms from [[...]] references in content
   sections        📥                      - Filter content by Markdown section names
   clean           📥                      - Clean invisible and zero-width control characters
   dirty           📥                      - Read-only text check (0 clean, 1 suspect, 2 failure)
@@ -103,36 +103,6 @@ Install it in a preferred location:
 git clone https://github.com/mlanza/nt.git ~/.local/share/nt
 ```
 
-### Text hygiene
-
-`nt dirty [rule ...]` and `nt clean [rule ...]` read UTF-8 stdin. `dirty` writes diagnostics to stderr only (exit 0 clean, 1 suspect, 2 error). `clean` writes transformed UTF-8 text to stdout and reports each change on stderr (exit 0 success, 2 error). Neither writes files or makes backups.
-
-Run `nt dirty --help` or `nt clean --help` for the shared rule list and warnings. With no names, the default rules run; supplying names selects only those rules, in that order. For example:
-
-```sh
-nt page Coding | nt dirty
-nt page Coding | nt clean bom nbsp | nt dirty bom nbsp
-nt page Coding | nt clean bom | nt clean nbsp
-```
-
-Each facet has a pure detector (`Find`: text → count) and fix (`Fix`: text → new text). The shared catalog supplies help and diagnostics for both commands; the command scripts handle input and output. Named facets compose in the supplied order. A clean verdict applies only to the selected facets.
-
-| Facet | Purpose / fix | Default |
-|---|---|---|
-| `bom` | Remove U+FEFF encoding signatures, including embedded artifacts | Yes |
-| `zero-width` | Remove U+200B invisible word-break opportunities | Yes |
-| `non-joiner` | Remove U+200C, which prevents character joining | Yes |
-| `joiner` | Remove U+200D, which joins characters or emoji | Yes |
-| `nul` | Remove U+0000 binary padding/artifacts | Yes |
-| `nbsp` | Replace U+00A0 with an ordinary space; retain word boundaries | Yes |
-| `line-endings` | Repair mixed endings/bare CR; preserve dominant CRLF/LF, ties → LF | Yes |
-| `format` | Remove other Unicode format controls, excluding characters covered above | No |
-| `backslash-wraps` | Replace a backslash + line break + horizontal indentation with a space | No |
-
-**Zero-width spaces, non-joiners, and joiners can be intentional in languages or emoji; inspect changes before writing back.** U+FEFF also has a legacy word-joining use. Other format controls and backslash wraps are opt-in because they may alter meaningful text, Markdown hard breaks, or code. Bare CR becomes a newline, not a deletion. Uniform CRLF and already-clean text are preserved. Strict UTF-8 decoding rejects malformed bytes rather than guessing Windows-1252; damage from upstream decoding cannot be recovered.
-
-These are text filters, not a Logseq database repair tool. They cannot inspect original file encoding after another reader has decoded it, fix terminal display settings, or repair database blocks with leading newlines. Those still need separate diagnosis/API repair.
-
 Set `nt` on path in your profile:
 
 ```zsh
@@ -143,7 +113,7 @@ Set these env vars:
 
 * **LOGSEQ_REPO** - path to the Logseq repo
 * **LOGSEQ_ENDPOINT** - HTTP API endpoint (default is http://127.0.0.1:12315/api)
-* **LOGSEQ_TOKEN** - a token you configured for the HTTP API
+* **LOGSEQ_API_SERVER_TOKEN** - a token you configured for the HTTP API
 * **NOTE_CONFIG** - path to optional config (e.g., `~/.config/nt/config.toml`)
 
 The config file, in addition to providing an alternate means to setting `repo`, `endpoint`, and `token`, is useful for [content filtering](#content-filtering).
@@ -159,6 +129,9 @@ token = 'mellon'
 Ensure `pwsh` and `deno` are installed.
 
 Run Logseq in Developer Mode.  Flip it on under `Settings > Advanced`.  Then enable the local HTTP API via the button in the upper right. You must [set up a token](https://wiki.jamesravey.me/books/software-misc/page/logseq-http-api).  This setup and tooling transforms Logseq into a lightweight MCP server.
+
+For UTF-8 inspection and cleanup with `nt dirty` and `nt clean`, see
+[Text hygiene](text-hygiene.md).
 
 ## Going Deeper
 
@@ -181,89 +154,268 @@ when it contains wikilinks. Prompts with no `[[...]]` pattern also bypass nt
 entirely. Escaped and fenced links still pass through nt's existing handling
 unless you use `/raw`.
 
-#### Startup terms
+#### Folder-specific context with `.ntaboutrc`
 
-The Pi adapter runs `nt about` with terms from `.ntaboutrc` files (one term per
-line), checking the working directory, its ancestors, and your home directory.
-Pass a JSON array to prepend terms for a launch:
+A **term** is my shorthand for a Logseq page reference. Drop a `.ntaboutrc`
+file into a folder to name the terms an agent should know when working there,
+one per line:
+
+```text
+Director
+Coding
+Committing Changes
+```
+
+These are page names, without `[[...]]` wrappers. This is a cheap way to attach
+centrally maintained instructions to a project: the file names the pages;
+Logseq holds their content and prerequisite relationships.
+
+The Pi adapter automatically seeds a new session with `nt about` context based
+on its working directory. It gathers terms from that directory's `.ntaboutrc`,
+then walks upward through every parent directory to the filesystem root, and
+also includes your home-directory `.ntaboutrc`. Files are combined from nearest
+to farthest, with the home file last if it was not already visited. Blank lines
+are ignored; duplicate terms keep their first occurrence.
+
+For example, a repository's `.ntaboutrc` can name **Coding**, while a subfolder's file adds a more specialized page. Start Pi in the subfolder and both terms are expanded, along with their recursive prerequisites. A home-directory file can supply your usual baseline across projects.
+
+For a manual preview, run this from the folder you intend to work in:
+
+```sh
+nt about --rcfiles
+```
+
+Plain `nt about Topic` uses the supplied terms only; add `--rcfiles` or `-rc` to include folder configuration. The Pi adapter supplies this flag for you.
+If you use another agent, build an adapter for it too: gather its session context through `nt about` rather than reimplementing page expansion or copying Logseq instructions into each project.
+
+Optionally, pass a JSON array to prepend terms for a launch:
 
 ```sh
 pi --terms '["What","Not"]'
 ```
 
-CLI terms come first; duplicates are removed, keeping the first occurrence.
-Omitting `--terms` or passing `[]` leaves the launch terms unchanged. Invalid
-JSON or non-string entries produce a bootstrap error before notebook expansion.
-Existing `--no-ntabout` and `--continue` behavior still applies.
+CLI terms come first; duplicates are removed, keeping the first occurrence.  Existing `--no-ntabout` and `--continue` behavior still applies.
 
-#### Source selection in PowerShell
+#### Term inclusion in PowerShell
 
 `bin/nt.d/about.ps1` owns all term sourcing and expansion:
 
 - Positional and pipeline terms are always included.
-- `--terms '["What","Not"]'` prepends JSON-array terms into that same source.
-- `-s` / `--source` are repeatable tail flags that add notebook sources after all terms.
-- With no `-s`, only the names/terms are used; bare `-s` means all notebook sources.
+- `--rcfiles` / `-rc` includes terms from `.ntaboutrc` files.
+- `--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
+seed terms are shown before prerequisite expansion.
+  - `omit` (default) hides the seeded terms and shows only the expanded content
+  - `wide` uses one space-separated line, quoting terms containing whitespace
+  - `list` prints one term per line
+  - `only` prints just the seeded terms
+- `--omit shell --omit see-also` to skip sections by their property keys.
 
-The notebook source is `rcfiles`, which reads `.ntaboutrc` files, trimming
-blanks and keeping the first occurrence of each term. For example,
-`nt about Explicit -s rcfiles` expands the explicit names plus config terms.
-Bare `-s` selects this same source.
+The nt adapter passes `--seeded wide` and `--rcfiles`, and forwards `--terms`. It includes an `nt about` in a new session (provided it could source terms).  That section signals the outcome  with `✅` or `❌` and includes the output immediately after.
 
-`--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
-seed terms are shown before prerequisite expansion. The default `omit` mode hides
-the seeded terms and shows only the expanded content. `wide` uses one
-space-separated line, quoting terms containing whitespace; `list` prints one term
-per line. `only` prints just the seeded terms and stops there. `wide` and `list`
-add a blank line, `↓↓↓`, and a blank line before the expanded content. The
-`--seeded=omit`, `--seeded=wide`, `--seeded=list`, and `--seeded=only` forms are
-also supported. Without this flag, output is unchanged.
+### Configuring context addendums
 
-Pi always passes `--seeded wide` and `-s rcfiles`, and forwards `--terms`. There is no separate JavaScript collector or bridge.
-Pi retains the outcome marker (`✅` or `❌`) and places PowerShell's output
-immediately after it; the terms tool also requests `--seeded wide -s`.
+These are the sections I use in my `config.toml`:
+
+```toml
+[sections]
+skills = "Skills"
+see-also = "See Also"
+shell = "Shell"
+```
+
+Each key names a page property; its value supplies the English section title.
+`nt about` appends these sections to the expanded page content **in the order
+listed**: Skills, See Also, then Shell. Only configured sections are generated;
+without `[sections]`, there are no addendums. Empty sections are left out.
+
+For `skills`, `see-also`, and any other reference property you configure, the
+handling is the same: collect the referenced pages and list each under its own
+subheading, with its `description` and tags when available. A referenced page
+must have a **`description` property** to appear. Those descriptions make the
+addendums useful menus of context the agent may choose to load, rather than
+expanding every related page immediately.
+
+`shell` is special: its title comes from this same configuration, but its
+content comes from running allowlisted commands, not from listing page
+descriptions. See [Shell commands can supply context](#shell-commands-can-supply-context)
+for the property syntax, allowlist, and execution behavior.
+
+For example, a page might declare:
+
+```md
+skills:: Browsing
+see-also:: [[Architecture]]
+shell:: `browser --help`
+```
+
+With descriptions on the referenced pages and that command allowlisted, the
+addendums might look like this (illustrative descriptions and abbreviated help):
+
+```md
+---
+# Skills
+
+## Browsing
+description:: Browser use.
+
+---
+# See Also
+
+## Architecture
+description:: Guidance for structuring an application.
+
+---
+# Shell (1)
+
+$ `browser --help`
+
+Usage: browser ...
+```
+
+Use keys, not display titles, to suppress addendums:
+`nt about Topic --omit shell --omit see-also` leaves the Skills menu available
+without running shell commands or listing related pages.
+
+### Shell commands can supply context
+
+`nt shell` extracts commands from `shell` properties in page content supplied
+on stdin. Put each command in backticks; commas are a readable way to separate
+multiple commands, though the backticks—not the commas—define each entry:
+
+```md
+shell:: `save --help`, `browser --help`
+```
+
+It emits only allowlisted commands, one per line, removing identical duplicates
+and keeping their first occurrence. **It does not yet execute them.** For example,
+my **Committing Changes** page shells `save --help`:
+
+```sh
+nt page "Committing Changes" | nt shell
+# Output: save --help
+```
+
+#### Blessing which commands may safely run
+
+The allowlist is JSON in `.shellrc`. `nt shell` combines rules from your home
+directory and the current working directory; without matching rules, those commands are dropped from the stream. Here is a subset of my own `.shellrc`:
+
+```json
+{
+  "allow": [
+    ["nt"],
+    ["save", "--help"],
+    ["you"],
+    ["browser", "--help"]
+  ]
+}
+```
+
+Each rule is a **literal token prefix**, not a shell glob. `["save", "--help"]`
+allows `save --help` and additional literal arguments after that prefix, but
+not `save` on its own. `["nt"]` allows that command with literal arguments. This permits programs to participate in context generation.
+
+Commands must be direct calls with literal arguments. Chains, pipelines, redirections, variables, and nested shell expressions are rejected. Denied commands produce warnings on stderr; `nt shell --silent` suppresses those warnings.
+
+That restriction applies to the command written in `shell::`, not to the
+implementation of a trusted command. You can wrap a pipeline—such as the
+`nt fprops ... | nt section ...` examples under [Progressive Disclosure](#progressive-disclosure)—
+in a custom script or CLI, then allowlist its direct invocation. For example,
+a custom `developer-skills` command could run:
+
+```powershell
+nt page Developer | nt fprops skills --list | nt section --title Skills --no-page
+```
+
+The page and allowlist would contain only the wrapper command:
+
+```md
+shell:: `developer-skills`
+```
+
+```json
+{ "allow": [["developer-skills"]] }
+```
+
+This lets trusted pipelines participate in context generation without allowing
+arbitrary pipelines in page properties. Review the wrapper's behavior before
+allowlisting it; the allowlist does not inspect or sandbox its implementation.
+
+#### Dynamic context from Logseq
+
+The main feature is **context assembled from centrally maintained Logseq pages**, not a collection of CLI help dumps. `nt about` expands a topic and its prerequisites recursively, bringing the relevant instructions into a prompt. Update the source pages in Logseq rather than copying the same instructions into every project or agent configuration.
+
+Shell integration adds live information to that context. After expanding the pages, `nt about` uses `nt shell` to collect allowed commands, then runs them separately to generate context for the **Shell** section. Use `--omit shell` to skip this.
+
+For example, my **Committing Changes** page depends on **Ensuring Reversibility**; both declare `shell` `save --help`. Expanding the first page brings in both sets of instructions, but runs the shared help command only once:
+
+```sh
+nt about "Committing Changes"
+```
+
+My **Browsing** page similarly declares `shell` `browser --help`. Top-level CLI help is a useful application: the agent gets the centrally maintained instructions plus the installed tool's current usage, without embedding a stale copy of its help in Logseq. Other trusted, read-only commands can provide
+live context too.
+
+### Caching generated context
+
+`nt about` caches its complete rendered output, including shelled results. The default expiry is 30m, even without a config file or `[cache]` settings. Override it in your config:
+
+```toml
+[cache]
+expire = "15m"
+location = "temp"
+```
+
+Supported duration units are `ms`, `s`, `m`, `h`, and `d`.
+
+Under `location` `temp` the cache lives in the system temporary directory under `ntabout`.  Under `dotfile` it will be kept in the `cwd` as `.ntabout`. This is useful for keeping the latest copy in the repo.
+
+To clear the cache:
+
+```sh
+nt about "Committing Changes" --cache-bust
+```
 
 ### Generating `AGENTS.md`
 
-You don’t have to write an epic `AGENTS.md`. If your Logseq pages are modular, conjure context when an activity comes up. I keep my `AGENTS.md` to the essentials:
+I now use [rcfiles](#folder-specific-context-with-ntaboutrc) to for centrally maintained context. I write `AGENTS.md` only for context I want tied
+exclusively to the repository and made available to the public.
 
-```md
-# Agent Instructions
-prerequisites:: [[Ubiquitous Language]], [[Director]]
-Your chief aim is aligning yourself with and serving the [[Director]].  It helps to understand his values and methodology.  Recognizing and looking up the [[Ubiquitous Language]] by which he communicates aids this.
-```
-
-I refresh it now and then so I don’t have to repeat the basics:
-
-```zsh
-nt about "Agent Instructions" | nt document --para | cat -s
-```
-
-The ubiquitous language I mention are the terms and phrases in my catalog of Logseq pages. The page about **Ubiquitous Language**, for instance, links to a prerequisite skill that tells the agent how to navigate terms using `nt`.
-
-While I code routinely, I don’t mention **Coding** inside `AGENTS.md`.  When it’s time to code, the mere mention of the word — like the one in the intro — conjures context tailor-made to the activity:
-
-```md
-# Coding
-tags:: AI, Skill, [[Command Line]], [[Atomic Way]]
-prerequisites:: [[Designing for Validation]], [[Keeping a Notepad]], [[Ensuring Reversibility]], [[Delivering in Baby Steps]], [[Core Docs]]
-description:: Use when developing or debugging a program or an app.
-You are [[Keeping a Notepad]] and [[Ensuring Reversibility]] while [[Delivering in Baby Steps]].
-```
-
-Each piece of that prompt links to some recursively-expanded skill or context.  **Ensuring Reversibility** explains using `git` as a safety net for all filesystem changes.
-
-Forget tracking skills in the filesystem the way most agent runtimes prescribe.  Logseq subsumes skills, commands and most other jobs since everything agents do, more or less, relies on putting the right context in front of them at the right time.
+See [Generating AGENTS.md](generating-agents-md.md) for the earlier
+generated-context approach.
 
 ### Progressive Disclosure
 
-Want to show the capabilities at your disposal? Create a Logseq page called `Skill`, define pages, tag them `Skill`, and add a `description` property.
+Want to show the agent capabilities at its disposal? Create a Logseq page called `Skill`, define pages, tag them `Skill`, and add a `description` property.
 
 Once you have a handful in place, list them with:
 
 ```zsh
-nt skills
+nt section Skill --title Skills
 ```
+
+`nt section` can also render an explicit list of page names supplied on stdin.
+Use `nt fprops --list` to extract one property's comma-separated references:
+
+```sh
+# Skills referenced by Developer
+nt page Developer | nt fprops skills --list | nt section --title Skills --no-page
+
+# Related pages referenced by Developer
+nt page Developer | nt fprops see-also --list | nt section --title "See Also" --no-page
+
+# All pages tagged Skill, without the introductory Skill page
+nt section Skill --title Skills --no-page
+
+# The Hat page followed by a catalog of roles
+nt section Hat --title Roles
+```
+
+Tag mode gathers every page with that tag and includes the same-named page
+unless `--no-page` is supplied. Stdin mode renders only the supplied references;
+it does not gather a tag catalog or prepend an introductory page. Both modes
+sort and deduplicate names, give each page its own subheading, and require a
+`description` property. Empty reference lists produce no section.
 
 To see what a specific skill brings, look at its properties:
 
@@ -280,13 +432,64 @@ description:: Use when developing or debugging a program or an app.
 
 The `description` cues an agent into the contexts in which a skill becomes useful.  By handing an agent a skill for accessing Logseq content via `nt`, it decides when to read up and employ needed skills.
 
+I also track comma-separated `skills` and `see-also` properties on pages:
+
+```md
+skills:: Coding, Browsing
+see-also:: [[Atomic]], [[Architecture]]
+```
+
+`nt about` presents available references in separate **Skills** and **See Also** sections. Each referenced page gets its own subheading with its description, rather than having its full content expanded immediately. The agent gets a small menu of relevant context and decides when to retrieve a page with `nt about` or the adapter's terms tool.
+
+This differs from `prerequisites`, which expand automatically. Prerequisites supply required background; skills and related pages offer context to pull when needed.
+
+The configured `skills` and `see-also` properties are collected the same way;
+**See Also** no longer gathers unrelated wikilinks from elsewhere in the page.
+See [Configuring context addendums](#configuring-context-addendums) for titles,
+ordering, and the required `description` property. Use `--omit skills` or
+`--omit see-also` to suppress those menus.
+
 ### Role pages, or “hats”
 
-A single catalog of skills eventually becomes too large a menu.  I use role pages tagged `hat` to describe the “hats” an agent wears — `Developer`, `Writer`, or `App Architect`.
+Eventually, you'll have more skills than make sense to list in a single menu.  Roles are the next level up from individual skills lists. You can list them instead
 
-A hat page describes the role, and it also carries a `skills::` list.  That list names the skills the agent should draw on while doing that job.  More generally, `nt about` gives an expansive view of any page; when a page has `skills`, those skills are surfaced in a list alongside the page and its prerequisites.
+```bash
+nt section Hat --title Roles
+```
 
-That keeps the skill catalog broad, while the role pages stay focused and usable.
+Rather than selecting
+every wanted skill individually, I compose roles—the “hats” an agent wears,
+such as **Developer**, **Writer**, or **App Architect**—and ask for a combination
+that fits the work. Several related roles make a multi-faceted agent.
+
+A role is an ordinary Logseq page. I use `tags:: Hat` so
+`nt section Hat --title Roles` can list those pages as a catalog of roles to
+request, preceded by the **Hat** page. Add `--no-page` for the catalog alone.
+You can use
+any tag you like; `Hat` is my catalog convention, not a requirement of `nt about`.
+
+```md
+# Developer
+tags:: Hat
+prerequisites:: [[Coding]], [[Validating Coding Work]]
+skills:: Browsing
+```
+
+A role page's `prerequisites` name the skill pages that should be loaded whenever
+the agent wears that hat. Its optional `skills` list offers additional,
+as-yet-unloaded skills: `nt about` lists their names and descriptions so the
+agent can decide when to pull them. The page itself describes the role and how
+those skills fit together.
+
+Combine hats by asking for their terms together:
+
+```sh
+nt about Developer Writer
+```
+
+This composes both role pages and their recursive prerequisites, while keeping
+optional skills available through progressive disclosure. The catalog stays
+broad; each role provides a focused entry point.
 
 ### Prerequisites
 

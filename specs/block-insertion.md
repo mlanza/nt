@@ -1,6 +1,6 @@
 # Logseq API Block Insertion Experiments
 
-This document details findings from testing Logseq API transactional structured content insertion capabilities. All experiments use environment variables `LOGSEQ_ENDPOINT` and `LOGSEQ_TOKEN` to avoid hardcoding values.
+This document details findings from testing Logseq API transactional structured content insertion capabilities. All experiments use environment variables `LOGSEQ_ENDPOINT` and `LOGSEQ_API_SERVER_TOKEN` to avoid hardcoding values.
 
 **Critical Update**: Additional experiments revealed precise patterns for true prepend/append operations using `insertBatchBlock`. The page itself cannot be used as a direct insertion target without proper option combinations.
 
@@ -37,7 +37,7 @@ The `logseq.Editor.insertBatchBlock` method is the **key API endpoint** for tran
 
 ```bash
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -70,7 +70,7 @@ Third flat block
 
 ```bash
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -127,7 +127,7 @@ Meeting Notes
 
 ```bash
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -160,7 +160,7 @@ Third batch block
 
 ```bash
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -210,7 +210,7 @@ Second root
 
 ```bash
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -246,13 +246,13 @@ PREPENDED content
 ```bash
 # Step 1: Get page blocks and find last block
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPageBlocksTree","args":["TestPageTarget"]}' | jq '.[-1].uuid' -r
 
 # Step 2: Append after last block using sibling:true
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -286,13 +286,13 @@ Another appended block
 ```bash
 # Step 1: Get page UUID (not blocks)
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPage","args":["TestPageTarget"]}'
 
 # Step 2: Prepend using page UUID with specific options
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -325,13 +325,13 @@ Another prepended block
 ```bash
 # Step 1: Get last block UUID  
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPageBlocksTree","args":["TestPageTarget"]}' | jq '.[-1].uuid' -r
 
 # Step 2: Append hierarchical content after last block
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -371,13 +371,13 @@ HIER_APPEND_ROOT_XyZ3
 ```bash
 # Step 1: Get page UUID
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPage","args":["TestPageTarget"]}'
 
 # Step 2: Prepend hierarchical content using page UUID
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -417,7 +417,7 @@ HIER_PREPEND_XyZ4
 ```bash
 # Test page UUID with different option combinations
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "method":"logseq.Editor.insertBatchBlock",
@@ -496,14 +496,14 @@ priority:: high
 ```bash
 # Step 1: Get last block UUID
 LAST_UUID=$(curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPageBlocksTree","args":["YourPageName"]}' | \
   jq '.[-1].uuid' -r)
 
 # Step 2: Append content after last block
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"method\":\"logseq.Editor.insertBatchBlock\",
@@ -535,14 +535,14 @@ curl -s -X POST $LOGSEQ_ENDPOINT \
 ```bash
 # Step 1: Get page UUID
 PAGE_UUID=$(curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPage","args":["YourPageName"]}' | \
   jq '.uuid' -r)
 
 # Step 2: Prepend content to top of page
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"method\":\"logseq.Editor.insertBatchBlock\",
@@ -574,14 +574,14 @@ curl -s -X POST $LOGSEQ_ENDPOINT \
 ```bash
 # Step 1: Create new page
 PAGE_UUID=$(curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.createPage","args":["NewPageName",{"journal":false}]}' | \
   jq '.uuid' -r)
 
 # Step 2: Insert initial content
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"method\":\"logseq.Editor.insertBatchBlock\",
@@ -608,14 +608,14 @@ curl -s -X POST $LOGSEQ_ENDPOINT \
 ```bash
 # Step 1: Find target block (example: find by content)
 TARGET_UUID=$(curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPageBlocksTree","args":["YourPageName"]}' | \
   jq '.[] | select(.content == "Your target content") | .uuid' -r)
 
 # Step 2: Insert after target block
 curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"method\":\"logseq.Editor.insertBatchBlock\",

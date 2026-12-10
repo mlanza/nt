@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-exec deno run --allow-run "$(dirname -- "$0")/roles.js" "$@"

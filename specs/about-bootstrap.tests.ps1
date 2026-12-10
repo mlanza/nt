@@ -4,6 +4,9 @@ $fixture = Join-Path $repo '.work/about-source-tests'
 $null = New-Item -ItemType Directory -Force $fixture
 $source = Get-Content -LiteralPath "$repo/bin/nt.d/about.ps1" -Raw
 $source = $source.Replace('$PSScriptRoot/libs/', "$repo/bin/nt.d/libs/")
+# Source-selection fixtures must not reuse or populate the shared render cache.
+$source = $source.Replace('$cacheSpec = Get-AboutCacheSpec -Dotfile:$dotfile', '$cacheSpec = $null')
+$source = $source.Replace('$sections = @(Get-AboutSections)', '$sections = @()')
 $about = Join-Path $fixture 'about.ps1'
 Set-Content -LiteralPath $about -Value $source
 
@@ -18,7 +21,7 @@ function nt {
     page { '# Fixture' }
     tidy { $lines }
     fprops { }
-    wikilinks { }
+    terms { }
     shell { }
     default { throw "Unexpected command: $command" }
   }
@@ -64,21 +67,24 @@ Check @('--seeded=list', 'Two words') @() @('Two words') -ExpectedOutput @('# Fi
 Check @('--seeded=omit', 'Solo') @() @('Solo') -ExpectedOutput @('# Fixture')
 Check @('--seeded=only', 'Solo') @() @('Solo') -ExpectedOutput @('# Fixture', 'Solo')
 foreach ($options in @(
-  @('Explicit', '-s'),
-  @('Explicit', '-s', 'rcfiles'),
-  @('Explicit', '--source=rcfiles'),
-  @('Explicit', '--source', 'rcfiles', '--source', 'rcfiles')
+  @('Explicit', '--rcfiles'),
+  @('Explicit', '-rc'),
+  @('--rcfiles', 'Explicit'),
+  @('-rc', 'Explicit', '--rcfiles')
 )) {
   Check $options @() (Distinct (@('Explicit') + $rcfileTerms)) -ExpectedOutput @('# Fixture')
 }
-Check @('-s') @() $rcfileTerms -ExpectedOutput @('# Fixture')
-Check @('--seeded', 'Solo', '-s') @() (Distinct (@('Solo') + $rcfileTerms))
+Check @('--rcfiles') @() $rcfileTerms -ExpectedOutput @('# Fixture')
+Check @('-rc') @() $rcfileTerms -ExpectedOutput @('# Fixture')
+Check @('--seeded', 'Solo', '--rcfiles') @() (Distinct (@('Solo') + $rcfileTerms))
 Check @('--seeded', 'Solo') @() @('Solo')
-Check @('--terms=["CLI","Duplicate"]', 'Explicit', '-s') @('Piped') (Distinct ($sourceTerms + $rcfileTerms)) -ExpectedOutput @('# Fixture')
+Check @('--terms=["CLI","Duplicate"]', 'Explicit', '-rc') @('Piped') (Distinct ($sourceTerms + $rcfileTerms)) -ExpectedOutput @('# Fixture')
+Check @('Explicit', '--omit', 'Shell', '-rc') @() (Distinct (@('Explicit') + $rcfileTerms)) -ExpectedOutput @('# Fixture')
+Check @('--rcfiles', 'Explicit', '--omit', 'Shell') @() (Distinct (@('Explicit') + $rcfileTerms)) -ExpectedOutput @('# Fixture')
 
 $global:configs = @{}
-Check @('-s', 'rcfiles') @() @()
-Check @('-s') @() @()
+Check @('--rcfiles') @() @()
+Check @('-rc') @() @()
 
 foreach ($raw in @('bad JSON', 'null', '{}', '"String"', '[1]', '["Valid",null]')) {
   $result = @(& pwsh -NoProfile -File $about --terms $raw 2>&1)
@@ -86,10 +92,16 @@ foreach ($raw in @('bad JSON', 'null', '{}', '"String"', '[1]', '["Valid",null]'
     throw "Invalid terms were not rejected: $raw"
   }
 }
-foreach ($invalidSource in @('bad', 'terms', 'folders')) {
-  $result = @(& pwsh -NoProfile -File $about --source $invalidSource 2>&1)
-  if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'supports only rcfiles:') {
-    throw "Invalid source was not rejected: $invalidSource"
+foreach ($legacy in @('-s', '--source', '-s=rcfiles', '--source=rcfiles')) {
+  $result = @(& pwsh -NoProfile -File $about $legacy 2>&1)
+  if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'replaced by --rcfiles / -rc') {
+    throw "Legacy option was not rejected: $legacy"
+  }
+}
+foreach ($invalid in @('--rcfiles=true', '-rc=rcfiles')) {
+  $result = @(& pwsh -NoProfile -File $about $invalid 2>&1)
+  if ($LASTEXITCODE -ne 1 -or ($result -join "`n") -notmatch 'does not take a value') {
+    throw "Flag value was not rejected: $invalid"
   }
 }
 'PASS: rcfile source selection, seeded formatting, default terms-only, invalid formats and JSON'

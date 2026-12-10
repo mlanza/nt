@@ -6,11 +6,12 @@ import test from "node:test";
 const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const original = await readFile(adapterUrl, "utf8");
 
-async function fixture({ terms, argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" } } = {}) {
+async function fixture({ terms, config = '', argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" } } = {}) {
   const source = original
     .replace('import { Box, Text } from "@earendil-works/pi-tui";', "class Box {} class Text {}")
     .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
     .replace('import { Type } from "typebox";', 'const Type = { Object: (x) => x, Array: (x) => x, String: () => ({}) };')
+    .replace('await readFile(configPath, "utf8")', JSON.stringify(config))
     .replaceAll("process.platform", JSON.stringify(platform))
     .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href))
     .replaceAll("argv = process.argv", `argv = ${JSON.stringify(["node", "pi", ...argv])}`);
@@ -48,7 +49,7 @@ test("Pi requests wide seeded about with rcfiles", async () => {
     assert.equal(f.executions.length, 1);
     const call = f.executions[0];
     assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-      "--seeded", "wide", "--terms", '["Two words","What"]', "-s", "rcfiles",
+      "--seeded", "wide", "--terms", '["Two words","What"]', "--rcfiles",
     ]);
     assert.equal(call.command, platform === "win32" ? "deno" : "nt");
     assert.equal(call.options.cwd, process.cwd());
@@ -65,7 +66,7 @@ test("terms tool also requests rcfiles", async () => {
   assert.equal(f.executions.length, 1);
   const call = f.executions[0];
   assert.deepEqual(call.args.slice(call.args.indexOf("about") + 1), [
-    "--seeded", "wide", "Two words", "What", "-s", "rcfiles",
+    "--seeded", "wide", "Two words", "What", "--rcfiles",
   ]);
 });
 
@@ -74,7 +75,7 @@ test("omitted terms request only wide seeded output", async () => {
   await f.start();
   assert.equal(f.flags.get("terms").type, "string");
   const args = f.executions[0].args;
-  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide", "-s", "rcfiles"]);
+  assert.deepEqual(args.slice(args.indexOf("about") + 1), ["--seeded", "wide", "--rcfiles"]);
 });
 
 test("script owns JSON validation; Pi forwards malformed values unchanged", async () => {
@@ -107,6 +108,19 @@ test("skip flags preserve renderer but never run about", async () => {
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     assert.deepEqual(f.executions, []);
     assert.deepEqual(f.messages, []);
+  }
+});
+
+test("dotfile location adds the opt-in flag to bootstrap and terms", async () => {
+  for (const location of ["dotfile", "temp", "dotfiles"]) {
+    for (const platform of ["win32", "linux"]) {
+      const f = await fixture({ config: `[cache]\nlocation = "${location}"`, platform });
+      await f.start();
+      await f.tools.get("terms").execute("tool-1", { terms: ["Coding"] }, undefined);
+      for (const call of f.executions) {
+        assert.equal(call.args.includes("--dotfile"), location === "dotfile");
+      }
+    }
   }
 });
 

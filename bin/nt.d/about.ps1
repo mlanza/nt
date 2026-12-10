@@ -7,11 +7,17 @@ try {
   . "$PSScriptRoot/libs/shell-section.ps1"
   . "$PSScriptRoot/libs/about-cache.ps1"
 
+  function Get-AboutSections {
+    $json = & deno run --allow-read "$PSScriptRoot/libs/about-sections.js" (Get-AboutConfigPath)
+    ConvertFrom-Json -InputObject ($json -join "`n")
+  }
+
   function Invoke-AboutRender {
     param(
       [string[]]$Topics,
       [string[]]$Omit,
-      [string]$Seeded
+      [string]$Seeded,
+      [object[]]$Sections
     )
 
     & {
@@ -36,31 +42,21 @@ try {
         }
       }
 
-      Write-AboutSection -Omit ('Skills' -in $Omit) -Build {
-        $skills = @($body | nt fprops skills --list | nt seen)
-        if (-not $skills.Count) { return }
-        $content = @($skills | sort | nt props tags description -r description --heading=2)
-        if ($content.Count) {
-          @{ Title = 'Skills'; Body = { $content }.GetNewClosure() }
-        }
-      }
-
-      Write-AboutSection -Omit ('See Also' -in $Omit) -Build {
-        $wikilinks = @($body | nt fprops skills prerequisites --not | nt wikilinks | nt seen)
-        # Empty native pipelines fall back to positional arguments, not an empty query.
-        if (-not $wikilinks.Count) { return }
-        $mentioned = @($wikilinks | nt n --unaliased | Where-Object { $_ -notin ($Topics + $prereqs) })
-        if (-not $mentioned.Count) { return }
-        $content = @($mentioned | sort | nt props tags description -r description --heading=2)
-        if ($content.Count) {
-          @{ Title = 'See Also'; Body = { $content }.GetNewClosure() }
-        }
-      }
-
-      Write-AboutSection -Omit ('Shell' -in $Omit) -Build {
-        $commands = @($body | nt shell)
-        if ($commands.Count) {
-          @{ Title = "Shell ($($commands.Count))"; Body = { Write-ShellCommands -Commands $commands }.GetNewClosure() }
+      foreach ($section in $Sections) {
+        Write-AboutSection -Omit ($section.key -in $Omit) -Build {
+          if ($section.key -eq 'shell') {
+            $commands = @($body | nt shell)
+            if ($commands.Count) {
+              @{ Title = "$($section.title) ($($commands.Count))"; Body = { Write-ShellCommands -Commands $commands }.GetNewClosure() }
+            }
+            return
+          }
+          $references = @($body | nt fprops $section.key --list | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | nt seen)
+          if (-not $references.Count) { return }
+          $content = @($references | sort | nt props tags description -r description --heading=2)
+          if ($content.Count) {
+            @{ Title = $section.title; Body = { $content }.GetNewClosure() }
+          }
         }
       }
     }
@@ -69,32 +65,24 @@ try {
   $inputTerms = @($input)
   $cliTerms = @()
   $omit = @()
-  $sourceNames = @()
-  $sourceMode = $false
+  $rcfiles = $false
   $seeded = $null
   $cacheBust = $false
+  $dotfile = $false
 
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
 
-    if ($arg -eq '-s' -or $arg -eq '--source' -or $arg -like '-s=*' -or $arg -like '--source=*') {
-      $sourceMode = $true
-      $value = if ($arg -eq '-s' -or $arg -eq '--source') {
-        if ($i + 1 -lt $args.Count -and $args[$i + 1] -notlike '-*') {
-          $args[++$i]
-        } else {
-          ''
-        }
-      } elseif ($arg -like '-s=*') {
-        $arg.Substring(3)
-      } else {
-        $arg.Substring('--source='.Length)
-      }
-      if ($value) { $sourceNames += $value }
-    } elseif ($sourceMode -and $arg -like '-*') {
-      throw '--source must be last and followed only by source names.'
-    } elseif ($sourceMode) {
-      $sourceNames += $arg
+    if ($arg -eq '--rcfiles' -or $arg -eq '-rc') {
+      $rcfiles = $true
+    } elseif ($arg -like '--rcfiles=*' -or $arg -like '-rc=*') {
+      throw '--rcfiles / -rc does not take a value.'
+    } elseif ($arg -eq '-s' -or $arg -eq '--source' -or $arg -like '-s=*' -or $arg -like '--source=*') {
+      throw '--source / -s has been replaced by --rcfiles / -rc.'
+    } elseif ($arg -eq '--dotfile') {
+      $dotfile = $true
+    } elseif ($arg -like '--dotfile=*') {
+      throw '--dotfile does not take a value.'
     } elseif ($arg -eq '--cache-bust') {
       $cacheBust = $true
     } elseif ($arg -like '--cache-bust=*') {
@@ -124,7 +112,7 @@ try {
       $cliTerms += $parsed
     } elseif ($arg -eq '--omit' -or $arg -like '--omit=*') {
       $value = if ($arg -eq '--omit') {
-        if ($i + 1 -ge $args.Count -or $args[$i + 1] -like '--*') {
+        if ($i + 1 -ge $args.Count -or $args[$i + 1] -like '-*') {
           throw '--omit requires a section name or comma-separated section names.'
         }
         $args[++$i]
@@ -133,7 +121,7 @@ try {
       }
       $values = @($value)
       if ($arg -eq '--omit') {
-        while ($i + 1 -lt $args.Count -and $args[$i + 1] -notlike '--*') {
+        while ($i + 1 -lt $args.Count -and $args[$i + 1] -notlike '-*') {
           $values += $args[++$i]
         }
       }
@@ -146,21 +134,9 @@ try {
   }
 
   $topics = @($cliTerms) + @($inputTerms)
-  $selectedSources = if ($sourceMode) {
-    if (-not $sourceNames.Count) {
-      @('rcfiles')
-    } else {
-      $allowed = @('rcfiles')
-      foreach ($source in $sourceNames) {
-        if ($source -notin $allowed) { throw "--source supports only rcfiles: $source" }
-      }
-      @($allowed | Where-Object { $_ -in $sourceNames })
-    }
-  } else {
-    @()
-  }
+  $selectedSources = if ($rcfiles) { @('rcfiles') } else { @() }
 
-  if ('rcfiles' -in $selectedSources) {
+  if ($rcfiles) {
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $directory = [IO.DirectoryInfo]::new((Get-Location).Path)
     while ($null -ne $directory) {
@@ -180,14 +156,16 @@ try {
   $topics = @($topics | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $seen.Add($_) })
   if (-not $topics.Count) { return }
 
-  $cacheSpec = Get-AboutCacheSpec
-  $cacheKey = if ($cacheSpec) {
-    Get-AboutCacheKey -Topics $topics -Omit $omit -Seeded $seeded -Sources $selectedSources
+  $sections = @(Get-AboutSections)
+  $cacheSpec = Get-AboutCacheSpec -Dotfile:$dotfile
+  $cacheKey = if ($cacheSpec -and $cacheSpec.Location -ne 'dotfile') {
+    Get-AboutCacheKey -Topics $topics -Omit $omit -Seeded $seeded -Sources $selectedSources -Sections $sections
   } else { $null }
-  $cachePath = if ($cacheSpec) { Get-AboutCachePath -Root $cacheSpec.Root -Key $cacheKey } else { $null }
+  $cachePath = if ($cacheSpec) { Get-AboutCachePath -Root $cacheSpec.Root -Key $cacheKey -Location $cacheSpec.Location } else { $null }
   if ($cacheSpec) {
     if ($cacheBust) {
-      Clear-AboutCacheAll -Root $cacheSpec.Root
+      if ($cacheSpec.Location -eq 'dotfile') { Clear-AboutCache -Path $cachePath }
+      else { Clear-AboutCacheAll -Root $cacheSpec.Root }
     } elseif (Test-AboutCacheFresh -Path $cachePath -Expire $cacheSpec.Expire) {
       $cached = Read-AboutCache -Path $cachePath
       if ($cached) {
@@ -197,7 +175,7 @@ try {
     }
   }
 
-  $output = @(& Invoke-AboutRender -Topics $topics -Omit $omit -Seeded $seeded)
+  $output = @(& Invoke-AboutRender -Topics $topics -Omit $omit -Seeded $seeded -Sections $sections)
   $output
 
   if ($cacheSpec) {

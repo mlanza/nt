@@ -6,7 +6,7 @@ function Get-AboutConfigPath {
 function Get-AboutCacheExpire {
   param([string]$Text)
 
-  if (-not $Text) { return $null }
+  if (-not $Text) { return [TimeSpan]::FromMinutes(30) }
 
   $inCache = $false
   foreach ($line in ($Text -split "`r?`n")) {
@@ -30,24 +30,47 @@ function Get-AboutCacheExpire {
           'd' { return [TimeSpan]::FromDays($value) }
         }
       }
-      break
+      return $null
     }
   }
 
-  $null
+  [TimeSpan]::FromMinutes(30)
+}
+
+function Get-AboutCacheLocation {
+  param([string]$Text)
+
+  $inCache = $false
+  foreach ($line in ($Text -split "`r?`n")) {
+    $trim = $line.Trim()
+    if ($trim -match '^\[cache\]\s*(?:#.*)?$') { $inCache = $true; continue }
+    if ($inCache -and $trim -match '^\[[^\]]+\]') { break }
+    if ($inCache -and $trim -match '^location\s*=\s*(?<raw>"[^"]*"|''[^'']*''|\S+)\s*(?:#.*)?$') {
+      $location = $matches.raw.Trim('"', "'")
+      if ($location -eq 'dotfile') { return 'dotfile' }
+      if ($location -eq 'temp') { return 'temp' }
+      throw "Unsupported cache location: $location"
+    }
+  }
+  'temp'
 }
 
 function Get-AboutCacheSpec {
+  param([switch]$Dotfile)
   $path = Get-AboutConfigPath
   try {
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    $text = Get-Content -LiteralPath $path -Raw
+    $text = if (Test-Path -LiteralPath $path -PathType Leaf) {
+      Get-Content -LiteralPath $path -Raw
+    } else { $null }
     $expire = Get-AboutCacheExpire $text
-    if (-not $expire) { return $null }
+    if ($null -eq $expire -or $expire -le [TimeSpan]::Zero) { return $null }
+    $configuredLocation = Get-AboutCacheLocation $text
+    $location = if ($Dotfile -and $configuredLocation -eq 'dotfile') { 'dotfile' } else { 'temp' }
     [pscustomobject]@{
       ConfigPath = $path
       Expire = $expire
-      Root = (Join-Path ([IO.Path]::GetTempPath()) 'ntabout')
+      Location = $location
+      Root = if ($location -eq 'dotfile') { (Get-Location).Path } else { Join-Path ([IO.Path]::GetTempPath()) 'ntabout' }
     }
   } catch {
     $null
@@ -66,16 +89,18 @@ function Get-AboutCacheKey {
     [string[]]$Topics,
     [string[]]$Omit,
     [string]$Seeded,
-    [string[]]$Sources
+    [string[]]$Sources,
+    [object[]]$Sections
   )
 
   $parts = @(
     'ntabout'
-    'v2'
+    'v3'
     ('topics=' + ((Get-AboutNormalizedTerms $Topics) -join [char]0x1F))
     ('omit=' + ((Get-AboutNormalizedTerms $Omit) -join [char]0x1F))
     ('seeded=' + ([string]$Seeded))
     ('sources=' + ((Get-AboutNormalizedTerms $Sources) -join [char]0x1F))
+    ('sections=' + (ConvertTo-Json -InputObject @($Sections) -Compress -Depth 5))
   )
   $bytes = [Text.Encoding]::UTF8.GetBytes(($parts -join [char]0x1E))
   [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
@@ -84,9 +109,11 @@ function Get-AboutCacheKey {
 function Get-AboutCachePath {
   param(
     [string]$Root,
-    [string]$Key
+    [string]$Key,
+    [string]$Location = 'temp'
   )
 
+  if ($Location -eq 'dotfile') { return Join-Path $Root '.ntabout' }
   Join-Path $Root "ntabout-$Key.md"
 }
 
@@ -105,7 +132,7 @@ function Read-AboutCache {
   param([string]$Path)
 
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-  @((Get-Content -LiteralPath $Path))
+  @(Get-Content -LiteralPath $Path)
 }
 
 function Write-AboutCache {

@@ -492,7 +492,7 @@ An implementation agent should be able to successfully build `nt blocks` using t
 ```bash
 # Research existing page to understand structure
 PAGE_BLOCKS=$(curl -s -X POST $LOGSEQ_ENDPOINT \
-  -H "Authorization: Bearer $LOGSEQ_TOKEN" \
+  -H "Authorization: Bearer $LOGSEQ_API_SERVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"method":"logseq.Editor.getPageBlocksTree","args":["YourPage"]}')
 

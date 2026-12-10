@@ -15,7 +15,7 @@ Deno.test('query routes explicitly and preserves templates, arguments and result
   async function run(args) {
     const output = await new Deno.Command(Deno.execPath(), {
       args: ['run', '--allow-all', cli, ...args], cwd,
-      env: { NOTE_CONFIG: `${cwd}/config.toml`, LOGSEQ_ENDPOINT: `http://127.0.0.1:${server.addr.port}/api`, LOGSEQ_TOKEN: 'test-token', LOGSEQ_REPO: cwd },
+      env: { NOTE_CONFIG: `${cwd}/config.toml`, LOGSEQ_ENDPOINT: `http://127.0.0.1:${server.addr.port}/api`, LOGSEQ_API_SERVER_TOKEN: 'test-token', LOGSEQ_REPO: cwd },
       stdout: 'piped', stderr: 'piped',
     }).output();
     return { code: output.code, stdout: new TextDecoder().decode(output.stdout), stderr: new TextDecoder().decode(output.stderr) };

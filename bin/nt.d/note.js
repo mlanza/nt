@@ -17,7 +17,7 @@ const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
 const NOTE_CONFIG = orientSlashes(Deno.env.get("NOTE_CONFIG") ?? `${HOME}/.config/nt/config.toml`);
 const LOGSEQ_REPO = Deno.env.get('LOGSEQ_REPO');
 const LOGSEQ_ENDPOINT = Deno.env.get('LOGSEQ_ENDPOINT');
-const LOGSEQ_TOKEN = Deno.env.get('LOGSEQ_TOKEN');
+const LOGSEQ_API_SERVER_TOKEN = Deno.env.get('LOGSEQ_API_SERVER_TOKEN');
 
 class Guidance extends Error {
   constructor(message) {
@@ -38,7 +38,7 @@ function explain(message, cause){
 function tskConfig(path){
   function expandLogseq(logseq){
     const configLogseq = logseq ?? {};
-    const token = LOGSEQ_TOKEN ?? configLogseq.token ?? null;
+    const token = LOGSEQ_API_SERVER_TOKEN ?? configLogseq.token ?? null;
     if (!token) {
       throw new Guidance("The Logseq `token` must be set.");
     }
@@ -1142,6 +1142,8 @@ const program = new Command()
   .name('nt')
   .description(`A general-purpose tool for interacting with Logseq content.
 
+ Term is shorthand for page name. A page named "Coding" is referenced as [[Coding]] or #Coding.
+
  ${PIPEABLE} = supply primary argument directly or pipe them in
  ${PIPED} = pipeline-only operations
 
@@ -1164,7 +1166,7 @@ program
 program
   .command('page')
   .alias('p')
-  .description(`Get page ${PIPEABLE}`)
+  .description(`Get content for a term ${PIPEABLE}`)
   .arguments(demand("name|datestamp"))
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')
@@ -1174,9 +1176,9 @@ program
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
   .option('-l, --less [patterns:string]', 'Less content matching regex patterns', { collect: true })
   .option('-o, --only [patterns:string]', 'Only content matching regex patterns', { collect: true })
-  .example("List wikilinks on a page", "nt page Mission | nt wikilinks")
-  .example("Show content for wikilinked pages", "nt page Mission | nt wikilinks | nt page")
-  .example("Show content for select pages", `nt list Atomic "Clojure Way" | nt page`)
+  .example("List terms referenced in page content", "nt page Mission | nt terms")
+  .example("Show content for referenced terms", "nt page Mission | nt terms | nt page")
+  .example("Show content for selected terms", `nt list Atomic "Clojure Way" | nt page`)
   .example("Show content minus bare and md links", `nt page "Start With Why" --less '^https?://[^)]+$' --less '^\[.*\]\(https?://[^)]+\)$'`)
   .example("Show only bare and md links", `nt page "Start With Why" --only '^https?://[^)]+$' --only '^\[.*\]\(https?://[^)]+\)$'`)
   .example("Show content minus tasks", `nt page Atomic --less '^(TODO|DOING|DONE|WAITING|NOW|LATER)'`)
@@ -1245,8 +1247,8 @@ program
   .option('--any', 'Require any tag to be present')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')
-  .example("List names of pages tagged Writing", "nt tags Writing")
-  .example("Show content of pages tagged Writing", "nt tags Writing | nt page")
+  .example("List pages tagged Writing", "nt tags Writing")
+  .example("Show content for terms tagged Writing", "nt tags Writing | nt page")
   .example("List pages tagged Writing and Editing", "nt tags Writing Editing")
   .example("List pages tagged Writing or Editing", "nt tags Writing Editing --any")
   .example("List pages tagged Writing and Editing, explicit", "nt tags Writing Editing --all")
@@ -1271,11 +1273,11 @@ program
 
 program
   .command('prereq')
-  .description(`Recursively list page prerequisites ${PIPEABLE}`)
+  .description(`Recursively list prerequisite terms ${PIPEABLE}`)
   .arguments(demand("name"))
   .action(pipeable(constantly(tskPrerequisites)))
-  .example("List several pages and their unique prerequisites", `nt list Coding Tasking Decomposing | nt prereq | nt seen | nt page`)
-  .example("List properties for all prerequisites for a topic", `nt prereq Coding | xargs -I {} nt props {} --vacant`);
+  .example("List several terms and their unique prerequisites", `nt list Coding Tasking Decomposing | nt prereq | nt seen | nt page`)
+  .example("List properties for all prerequisites for a term", `nt prereq Coding | xargs -I {} nt props {} --vacant`);
 
 program
   .command('path')
@@ -1288,7 +1290,7 @@ program
 
 program
   .command('props')
-  .description(`Get page properties ${PIPEABLE}`)
+  .description(`Get properties for a term ${PIPEABLE}`)
   .arguments("[name] [properties...]")
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('-u, --unlabeled <string>', "Drop the property label", {collect: true})
@@ -1314,7 +1316,7 @@ program
 program
   .command('name')
   .alias('n')
-  .description(`Get page name as cased from page ID or case-insensitive name. ${PIPEABLE}`)
+  .description(`Normalize a term from a page ID or case-insensitive reference. ${PIPEABLE}`)
   .arguments(demand("id|name"))
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')
@@ -1330,20 +1332,20 @@ program
 program
   .command('ident')
   .hidden()
-  .description(`Get page identity details ${PIPEABLE}`)
+  .description(`Get identity details for a term ${PIPEABLE}`)
   .arguments(demand("id|name"))
   .action(pipeable(ident));
 
 program
   .command('alias')
-  .description(`Get page name from alias ${PIPEABLE}`)
+  .description(`Resolve a term from an alias ${PIPEABLE}`)
   .arguments(demand("alias"))
   .action(pipeable(alias));
 
 program
   .command('backlinks')
   .alias('b')
-  .description(`List pages that link to a given page ${PIPEABLE}`)
+  .description(`List pages that reference a given term ${PIPEABLE}`)
   .arguments(demand("name"))
   .option('--limit <type:integer>', 'Limit to N entries (omit for no limit)', {default: Infinity})
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
@@ -1390,18 +1392,14 @@ program
   .example('Extract commands without warnings', 'nt page Developer | nt shell --silent');
 
 program
-  .command('skills')
-  .description('List skills and their descriptions');
-
-program
   .command('about')
   .alias('a')
   .arguments(demand("name..."))
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
-  .option('--omit <sections:string[]>', 'Omit generated sections (Skills, See Also, Shell); names after --omit or comma-separated', { collect: true })
-  .description('Retrieves information about a topic including prerequisites; names are included by default')
-  .option('-s, --source [source:string]', 'Names are included by default. Sources, if any, augment them. Use bare -s for all additional sources, or repeat names after the last -s for explicit sources', { collect: true })
-  .example('Omit generated sections (place topics before -s)', 'nt about Delegating --omit Shell "See Also" -s rcfiles')
+  .option('--omit <sections:string[]>', 'Omit generated sections by property key (e.g. shell, see-also); repeat --omit or use comma-separated keys', { collect: true })
+  .description('Retrieves content for terms and their prerequisites; supplied terms are included by default')
+  .option('-rc, --rcfiles', 'Include terms from .ntaboutrc files in the working directory, its ancestors, and your home directory')
+  .example('Include folder context and omit generated sections', 'nt about Delegating --omit shell --omit see-also --rcfiles')
   .action(pipeable(function(options){
     return function(name){
       return tskNamed(name, options).
@@ -1425,7 +1423,7 @@ program
 
 program
   .command('prompt')
-  .description(`Expands wikilinks in a prompt, ignoring fenced code blocks ${PIPEABLE}`)
+  .description(`Expands [[terms]] in a prompt, ignoring fenced code blocks ${PIPEABLE}`)
   .example('Expand prompt', 'nt prompt "You are [[Coding]] a Sokoban game using [[Atomic]]."')
   .example('Expand piped-in prompt', 'echo "You are [[Coding]] a Sokoban game using [[Atomic]]." | nt prompt')
   .example('Pass transcript to expanded prompt and pass to agent', 'cat video-transcript.md | nt prompt "You are [[Extracting Wisdom]] from this transcript." | pi --print')
@@ -1498,22 +1496,33 @@ program
   .example("List links on a page", `nt page GenAI | nt links`);
 
 program
-  .command('wikilinks')
-  .description('Extracts wikilinks from content')
+  .command('terms')
+  .description('Extracts terms from [[...]] references in content')
   .option('-t, --type <type:string>', 'Type of link (bracket|tag|all)', {default: 'bracket'})
   .arguments(PIPED)
-  .example("List wikilinks on a page", `nt page Boardgames | nt wikilinks`);
+  .example("List terms referenced in page content", `nt page Boardgames | nt terms`);
 
 program
   .command('fprops')
   .description('Filter property lines from piped content')
   .arguments('<properties...:string>')
   .option('--not', 'Exclude named properties instead of selecting them')
-  .option('--list', 'List property values individually, without names or wikilink wrappers')
+  .option('--list', 'List property values individually, without property names or [[...]] term wrappers')
   .example('Select property lines', 'nt page Developer | nt fprops skills prerequisites')
   .example('Exclude property lines', 'nt page Developer | nt fprops skills prerequisites --not')
   .example('List property values', 'nt page Developer | nt fprops skills --list')
   .example('List remaining property values', 'nt page Developer | nt fprops skills prerequisites --not --list');
+
+program
+  .command('section')
+  .arguments('[tag:string]')
+  .option('--tag <tag:string>', 'Tag whose pages form the section')
+  .option('--title <title:string>', 'Optional heading for the tagged-page list')
+  .option('--no-page', 'Do not include the page named by the tag')
+  .description('Render descriptions of stdin terms, or include a tag page and list its tagged pages')
+  .example('List roles', 'nt section Hat --title Roles')
+  .example('List skills without their introductory page', 'nt section Skill --title Skills --no-page')
+  .example('Render a page\'s skill terms', 'nt page Developer | nt fprops skills --list | nt section --title Skills --no-page');
 
 program
   .command('sections')

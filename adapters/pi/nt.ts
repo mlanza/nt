@@ -3,6 +3,8 @@ import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
 import * as path from "path";
 import process from "node:process";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { fileURLToPath } from "url";
 
 const adapterDir = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +82,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
-      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "-s", "rcfiles"], signal);
+      const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "--rcfiles"], signal);
       const message = buildBootstrapMessage({
         success: result.code === 0,
         stdout: result.stdout,
@@ -254,12 +256,24 @@ function buildBootstrapMessage(params: {
   return sections.join("\n");
 }
 
+async function ntAboutCacheArgs() {
+  const configPath = process.env.NOTE_CONFIG ?? path.join(homedir(), ".config", "nt", "config.toml");
+  try {
+    const config = await readFile(configPath, "utf8");
+    const cache = config.match(/^\[cache\][^\r\n]*\r?\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m)?.[1] ?? "";
+    return /^\s*location\s*=\s*["']dotfile["']\s*(?:#.*)?$/m.test(cache) ? ["--dotfile"] : [];
+  } catch {
+    return [];
+  }
+}
+
 async function runNtAbout(
   pi: ExtensionAPI,
   terms: string[],
   signal: AbortSignal | undefined,
   cwd?: string,
 ) {
+  const args = [...terms, ...await ntAboutCacheArgs()];
   // Windows cannot directly spawn the nt batch shim or honor its shebang.
   if (process.platform === "win32") {
     return pi.exec("deno", [
@@ -269,10 +283,10 @@ async function runNtAbout(
       "--allow-env",
       ntScript,
       "about",
-      ...terms,
+      ...args,
     ], { signal, cwd });
   }
-  return pi.exec("nt", ["about", ...terms], { signal, cwd });
+  return pi.exec("nt", ["about", ...args], { signal, cwd });
 }
 
 async function startupBootstrap(
@@ -301,7 +315,7 @@ async function startupBootstrap(
     "--seeded",
     "wide",
     ...(rawTerms === undefined ? [] : ["--terms", String(rawTerms)]),
-    "-s", "rcfiles",
+    "--rcfiles",
   ];
 
   const timeoutController = new AbortController();
