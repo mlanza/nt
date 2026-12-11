@@ -32,18 +32,16 @@ function Distinct {
   @($Items | Where-Object { $_ -and $seen.Add($_) })
 }
 function Check {
-  param([string[]]$Options, [string[]]$Pipeline, [string[]]$Expected, [switch]$NoNotebook, [string[]]$ExpectedOutput)
+  param([string[]]$Options, [string[]]$Pipeline, [string[]]$Expected, [switch]$NoNotebook, [string[]]$ExpectedOutput, [switch]$NoFeed)
   $global:topicFeeds = @()
   $output = if ($Pipeline.Count) { @($Pipeline | & $about @Options) } else { @(& $about @Options) }
-  # Rendering currently emits the body before seeds; unseeded calls also emit seeds.
-  if ($ExpectedOutput.Count -and -not ($Options -match '^--seeded')) {
-    $ExpectedOutput += @(($Expected -join ' '), '', '↓↓↓', '')
-  }
   if ($PSBoundParameters.ContainsKey('ExpectedOutput') -and ($output -join "`n") -cne ($ExpectedOutput -join "`n")) {
     throw "Wrong output: $($output -join '|')"
   }
   if ($Expected.Count) {
-    if (($global:topicFeeds[0] -join '|') -cne ($Expected -join '|')) {
+    if ($NoFeed) {
+      if ($global:topicFeeds.Count) { throw 'Terms-only display must not invoke notebook pipelines' }
+    } elseif (($global:topicFeeds[0] -join '|') -cne ($Expected -join '|')) {
       throw "Wrong topics: $($global:topicFeeds[0] -join '|'); expected $($Expected -join '|')"
     }
   } elseif (-not $NoNotebook -and ($global:topicFeeds.Count -or $output.Count)) {
@@ -62,10 +60,11 @@ Check @() @() @()
 Check @('Explicit') @() @('Explicit') -ExpectedOutput @('# Fixture')
 Check @('Piped') @('Piped') @('Piped') -ExpectedOutput @('# Fixture')
 Check @('--terms=["CLI","Duplicate"]', 'Explicit') @('Piped') (Distinct $sourceTerms) -ExpectedOutput @('# Fixture')
-Check @('--seeded=wide', 'Solo') @() @('Solo') -ExpectedOutput @('# Fixture', 'Solo', '', '↓↓↓', '')
-Check @('--seeded=list', 'Two words') @() @('Two words') -ExpectedOutput @('# Fixture', 'Two words', '', '↓↓↓', '')
+Check @('--seeded=wide', 'Solo') @() @('Solo') -ExpectedOutput @('Solo', '', '↓↓↓', '', '# Fixture')
+Check @('--seeded=list', 'Two words') @() @('Two words') -ExpectedOutput @('Two words', '', '↓↓↓', '', '# Fixture')
 Check @('--seeded=omit', 'Solo') @() @('Solo') -ExpectedOutput @('# Fixture')
-Check @('--seeded=only', 'Solo') @() @('Solo') -ExpectedOutput @('# Fixture', 'Solo')
+Check @('--seeded=only', 'Solo') @() @('Solo') -ExpectedOutput @('Solo') -NoFeed
+Check @('--seeded=wide', 'Two words') @() @('Two words') -ExpectedOutput @('"Two words"', '', '↓↓↓', '', '# Fixture')
 foreach ($options in @(
   @('Explicit', '--rcfiles'),
   @('Explicit', '-rc'),
@@ -76,8 +75,8 @@ foreach ($options in @(
 }
 Check @('--rcfiles') @() $rcfileTerms -ExpectedOutput @('# Fixture')
 Check @('-rc') @() $rcfileTerms -ExpectedOutput @('# Fixture')
-Check @('--seeded', 'Solo', '--rcfiles') @() (Distinct (@('Solo') + $rcfileTerms))
-Check @('--seeded', 'Solo') @() @('Solo')
+Check @('--seeded', 'Solo', '--rcfiles') @() (Distinct (@('Solo') + $rcfileTerms)) -ExpectedOutput (@((Distinct (@('Solo') + $rcfileTerms)) -join ' '), '', '↓↓↓', '', '# Fixture')
+Check @('--seeded', 'Solo') @() @('Solo') -ExpectedOutput @('Solo', '', '↓↓↓', '', '# Fixture')
 Check @('--terms=["CLI","Duplicate"]', 'Explicit', '-rc') @('Piped') (Distinct ($sourceTerms + $rcfileTerms)) -ExpectedOutput @('# Fixture')
 Check @('Explicit', '--omit', 'Shell', '-rc') @() (Distinct (@('Explicit') + $rcfileTerms)) -ExpectedOutput @('# Fixture')
 Check @('--rcfiles', 'Explicit', '--omit', 'Shell') @() (Distinct (@('Explicit') + $rcfileTerms)) -ExpectedOutput @('# Fixture')
@@ -104,4 +103,4 @@ foreach ($invalid in @('--rcfiles=true', '-rc=rcfiles')) {
     throw "Flag value was not rejected: $invalid"
   }
 }
-'PASS: rcfile source selection, seeded formatting, default terms-only, invalid formats and JSON'
+'PASS: rcfile source selection, seeded provenance display (terms, ↓↓↓ boundary, then content), quiet unseeded and omit, terms-only, invalid formats and JSON'

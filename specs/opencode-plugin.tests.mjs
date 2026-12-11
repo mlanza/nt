@@ -719,6 +719,29 @@ test("tui bootstrap respects terms option and disabled switches", async () => {
   }
 });
 
+test("bootstrap toast reports the load outcome for pre-prompt evidence", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const ok = mod.bootstrapToast({
+      success: true,
+      line: "nt: preloaded 2 notebook pages — A, B (1.2 KB).",
+    });
+    assert.equal(ok.title, "nt about");
+    assert.equal(ok.variant, "success");
+    assert.equal(ok.message, "nt: preloaded 2 notebook pages — A, B (1.2 KB).");
+
+    const bad = mod.bootstrapToast({
+      success: false,
+      line: "nt: notebook context unavailable — exit code 1: boom",
+    });
+    assert.equal(bad.title, "nt about failed");
+    assert.equal(bad.variant, "error");
+    assert.ok(bad.duration > ok.duration, "failure lingers longer than success");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("tui session matching filters child and foreign-directory sessions", async () => {
   const { dir, mod } = await logicFixture();
   try {

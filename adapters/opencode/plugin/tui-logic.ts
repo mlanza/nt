@@ -69,6 +69,24 @@ export async function runStartupBootstrap(options, env = process.env, run = runN
   };
 }
 
+// Pi parity: the preload outcome is reported before prompt entry. Success
+// toasts briefly; failure lingers long enough to be read and acted on.
+export function bootstrapToast(state) {
+  return state.success
+    ? {
+      title: "nt about",
+      message: state.line,
+      variant: "success",
+      duration: 15_000,
+    }
+    : {
+      title: "nt about failed",
+      message: state.line,
+      variant: "error",
+      duration: 30_000,
+    };
+}
+
 // Only bootstrap top-level sessions created for this TUI's directory.
 export function sessionMatches(data, directory) {
   if (!data || !data.sessionID || data.parentID) return false;

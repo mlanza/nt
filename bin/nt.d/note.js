@@ -1396,11 +1396,18 @@ program
   .command('about')
   .alias('a')
   .arguments(demand("name..."))
-  .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
   .option('--omit <sections:string[]>', 'Omit generated sections by property key (e.g. shell, see-also); repeat --omit or use comma-separated keys', { collect: true })
   .description('Retrieves content for terms and their prerequisites; supplied terms are included by default')
   .option('-rc, --rcfiles', 'Include terms from .ntaboutrc files in the working directory, its ancestors, and your home directory')
+  .option('--seeded [mode:string]', 'Show the incoming terms, then a ↓↓↓ boundary (this produces that), then the content they produce [wide|list|omit|only]', { default: "wide" })
+  .option('--terms <json:string>', 'Include terms from a JSON array of strings')
+  .option('--dotfile', 'Use the ~/.ntabout dotfile cache instead of the per-project cache')
+  .option('--cache-bust', 'Clear the render cache before running')
   .example('Include folder context and omit generated sections', 'nt about Delegating --omit shell --omit see-also --rcfiles')
+  .example('Seeded, wide: terms on one space-joined line (the default mode)', 'nt about --seeded Coding')
+  .example('Seeded, list: one term per line', 'nt about --seeded=list Coding')
+  .example('Seeded, omit: suppress the term display; content only', 'nt about --seeded=omit Coding')
+  .example('Seeded, only: show just the incoming terms and stop', 'nt about --seeded=only Coding')
   .action(pipeable(function(options){
     return function(name){
       return tskNamed(name, options).
@@ -1425,6 +1432,8 @@ program
 program
   .command('expand')
   .description(`Expands terms found in content omitting any within fenced code blocks ${PIPEABLE}`)
+  .option('--skill [name:string]', 'Build the prompt as a skill request naming this term; repeatable', { collect: true })
+  .option('--action [name:string]', 'Alias of --skill; repeatable', { collect: true })
   .example('Expand prompt', 'nt expand "You are [[Coding]] a Sokoban game using [[Atomic]]."')
   .example('Expand piped-in prompt', 'echo "You are [[Coding]] a Sokoban game using [[Atomic]]." | nt expand')
   .example('Pass transcript to expanded prompt and pass to agent', 'cat video-transcript.md | nt expand "You are [[Extracting Wisdom]] from this transcript." | pi --print')
@@ -1500,6 +1509,8 @@ program
   .command('terms')
   .description('Extracts terms from [[...]] references in content')
   .option('-t, --type <type:string>', 'Type of link (bracket|tag|all)', {default: 'bracket'})
+  .option('--fenced', 'Include terms inside fenced code blocks (stripped by default)')
+  .option('--priority', 'Include A/B/C priority markers in the results (filtered by default)')
   .arguments(PIPED)
   .example("List terms referenced in page content", `nt page Boardgames | nt terms`);
 

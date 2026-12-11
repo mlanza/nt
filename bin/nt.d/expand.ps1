@@ -5,7 +5,7 @@
 .DESCRIPTION
   Reads a prompt from an optional positional argument or stdin. When terms
   are detected through `nt terms`, it appends an `---` section with the
-  context pulled from `nt about --agent`. The section is only added when
+  context pulled from `nt about`. The section is only added when
   terms are present.
 #>
 param(
@@ -77,7 +77,9 @@ $finalPrompt = [regex]::Replace($cleanPrompt, $pattern, [System.Text.RegularExpr
   $suffix = ']' * $target
   return "$prefix$inner$suffix"
 })
-$aboutArgs = @('about') + $terms + @('--agent')
+# Plain `nt about` with no display flags: the ↓↓↓ seeded boundary belongs
+# only to explicit --seeded calls, never to appended prompt context.
+$aboutArgs = @('about') + $terms
 $contextOutput = & nt @aboutArgs
 $contextText = ($contextOutput -join "`n").Trim()
 if ($LASTEXITCODE -ne 0 -or -not $contextText) {

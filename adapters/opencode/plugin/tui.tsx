@@ -13,7 +13,6 @@ import { Plugin } from "@opencode/plugin/tui";
 import * as logic from "./tui-logic.ts";
 
 const LOADING_LINE = "nt: loading notebook context…";
-const FAILURE_TOAST_MS = 30_000;
 
 export default Plugin.define({
   id: "nt.tui",
@@ -42,26 +41,20 @@ export default Plugin.define({
       try {
         state = await logic.runStartupBootstrap(options);
         setSummary(state.line);
-        if (!state.success) {
-          context.ui.toast.show({
-            title: "nt",
-            message: state.line,
-            variant: "error",
-            duration: FAILURE_TOAST_MS,
-          });
-        }
       } catch (error: any) {
         const line = `nt: notebook context unavailable — ${
           error?.message ?? error
         }`;
         state = { success: false, line, value: "", phrase: undefined, exitCode: 1, detail: "" };
         setSummary(line);
-        context.ui.toast.show({
-          title: "nt",
-          message: line,
-          variant: "error",
-          duration: FAILURE_TOAST_MS,
-        });
+      }
+      // Report the load before prompt entry, success or failure alike.
+      if (state) {
+        try {
+          context.ui.toast.show(logic.bootstrapToast(state));
+        } catch {
+          // Best-effort: the summary lines below remain on screen.
+        }
       }
     })();
 

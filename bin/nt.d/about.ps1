@@ -21,26 +21,30 @@ try {
     )
 
     & {
+      # Seeded provenance: show the incoming terms, then the ↓↓↓ boundary
+      # ("this produces that"), then everything those terms produced. The
+      # boundary belongs only to explicit --seeded list/wide display; omit
+      # stays quiet and only stops after the terms. Gate on the known modes:
+      # PowerShell binds $null to a [string] param as '', which defeated the
+      # old \$null -ne \$Seeded test and printed the boundary everywhere.
+      if ($Seeded -in @('list', 'wide', 'only')) {
+        $seededTerms = @($Topics)
+        if ($Seeded -eq 'list') {
+          $seededTerms
+        } else {
+          ($seededTerms | ForEach-Object {
+            if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
+          }) -join ' '
+        }
+        if ($Seeded -eq 'only') { return }
+        ''
+        '↓↓↓'
+        ''
+      }
+
       $prereqs = $Topics | nt prereq | nt seen
       $body = $Topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
       $body
-
-      if ($null -ne $Seeded) {
-        $seededTerms = @($Topics)
-        if ($Seeded -ne 'omit') {
-          if ($Seeded -eq 'list') {
-            $seededTerms
-          } else {
-            ($seededTerms | ForEach-Object {
-              if ($_ -match '\s') { ConvertTo-Json -InputObject $_ -Compress } else { $_ }
-            }) -join ' '
-          }
-          if ($Seeded -eq 'only') { return }
-          ''
-          '↓↓↓'
-          ''
-        }
-      }
 
       foreach ($section in $Sections) {
         Write-AboutSection -Omit ($section.key -in $Omit) -Build {
@@ -91,7 +95,7 @@ try {
       $seeded = if ($arg -eq '--seeded') {
         if ($i + 1 -lt $args.Count -and $args[$i + 1] -in @('list', 'omit', 'only', 'wide')) {
           $args[++$i]
-        } else { 'omit' }
+        } else { 'wide' }
       } else { $arg.Substring('--seeded='.Length) }
       if ($seeded -notin @('list', 'omit', 'only', 'wide')) { throw '--seeded must be list, omit, only or wide.' }
     } elseif ($arg -eq '--terms' -or $arg -like '--terms=*') {

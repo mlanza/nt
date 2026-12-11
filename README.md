@@ -295,12 +295,16 @@ CLI terms come first; duplicates are removed, keeping the first occurrence.  Exi
 
 - Positional and pipeline terms are always included.
 - `--rcfiles` / `-rc` includes terms from `.ntaboutrc` files.
-- `--seeded [omit|wide|list|only]` controls whether the consolidated, deduplicated
-seed terms are shown before prerequisite expansion.
-  - `omit` (default) hides the seeded terms and shows only the expanded content
-  - `wide` uses one space-separated line, quoting terms containing whitespace
+- `--seeded [wide|list|omit|only]` controls whether the consolidated, deduplicated
+seed terms are shown ahead of the content they produce. Seeding answers
+*where did these terms come from?* — the display prints the incoming terms
+first, then a `↓↓↓` boundary (*this produces that*), then everything the terms
+produced. The boundary belongs to seeded display and nothing else; unseeded
+calls and appended prompt context never show it.
+  - `wide` (default for a bare `--seeded`) uses one space-separated line, quoting terms containing whitespace
   - `list` prints one term per line
-  - `only` prints just the seeded terms
+  - `omit` hides the seeded terms and shows only the expanded content
+  - `only` prints just the seeded terms and touches nothing else
 - `--omit shell --omit see-also` to skip sections by their property keys.
 
 The nt adapter passes `--seeded wide` and `--rcfiles`, and forwards `--terms`. It includes an `nt about` in a new session (provided it could source terms).  That section signals the outcome  with `✅` or `❌` and includes the output immediately after.
