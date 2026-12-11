@@ -88,6 +88,16 @@ The Director asked for one confirming test of the preload itself, since earlier 
 - Server-part receipt of `opencode.jsonc` options remains unverified: plugin `console.error` doesn't surface in `opencode.log`, and the persistent server caches plugin setups per location, so behavioral probing needs a fresh server. Mocked tests cover option *logic* only.
 - Practical consequence: env vars (`NT_MAGIC_PHRASE`, `NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`) are the only knobs proven to reach **both** parts consistently.
 
+## Display-first diagnostic (current)
+
+The magic-phrase test stalled on the Director's side ("nothing"), while every pty drive from this repo rendered all channels. Findings from the hunt:
+
+- `plugins=N` in reconciliation logs is a SERVER-WIDE count (15 in /tmp/ntprobe too) - it says nothing about a launch folder's active plugins.
+- Driving the TUI from a folder without this repo's opencode.jsonc reproduces the Director's symptom exactly: zero nt lines, nothing. The plugin is location-scoped; a launch outside this repo shows nothing by design.
+- The TUI renders our slots even at 24x80 - window size is not a factor.
+
+Per the Director's direction, the test now forces display unconditionally - no env var, no subprocess dependency: tui.tsx shows a `NT TEST` banner line in both slots at setup plus a `NT TEST` toast. When nt about finishes, the banner swaps to the real summary (proving the reactive update). If the banner shows but the summary never replaces it, the subprocess is the problem in his environment; if nothing shows at all, the TUI part is not loading - registration/location issue.
+
 ## Director's live test (ready)
 
 ```bash

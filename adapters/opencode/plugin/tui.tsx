@@ -12,7 +12,7 @@ import { createSignal } from "solid-js";
 import { Plugin } from "@opencode/plugin/tui";
 import * as logic from "./tui-logic.ts";
 
-const LOADING_LINE = "nt: loading notebook context…";
+const LOADING_LINE = "NT TEST — TUI part loaded; slots render. Waiting for nt about…";
 const FAILURE_TOAST_MS = 30_000;
 
 export default Plugin.define({
@@ -24,8 +24,21 @@ export default Plugin.define({
     const directory = context.location?.directory ??
       context.data?.location?.default?.()?.directory ?? process.cwd();
 
+    // Forced display test: prove both channels unconditionally, before any
+    // async work, with no env var or subprocess involved.
     const [summary, setSummary] = createSignal(LOADING_LINE);
     let state: Awaited<ReturnType<typeof logic.runStartupBootstrap>> | undefined;
+
+    try {
+      context.ui.toast.show({
+        title: "NT TEST",
+        message: "nt TUI part loaded — toast renders.",
+        variant: "success",
+        duration: 60_000,
+      });
+    } catch {
+      // Toast is best-effort; the slot lines below are the primary channel.
+    }
 
     // One line, always current: home footer and above the in-session composer.
     context.ui.slot({
