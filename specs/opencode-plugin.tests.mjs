@@ -9,7 +9,6 @@ import { pathToFileURL } from "node:url";
 const pluginDir = new URL("../adapters/opencode/plugin/", import.meta.url);
 const indexUrl = new URL("index.ts", pluginDir);
 const sharedUrl = new URL("shared.ts", pluginDir);
-const logicUrl = new URL("tui-logic.ts", pluginDir);
 
 // Strip types from a plugin module and stage it in dir under name, pinning
 // import.meta.url to the original file (adapter-relative paths resolve as in
@@ -583,14 +582,13 @@ test("grace window skips server bootstrap when the TUI part writes the entry", a
   }
 });
 
-// TUI-part logic (tui-logic.ts): staged the same way, driven with an
-// injected run so no subprocess or Bun global is needed.
+// TUI-part logic (now folded into shared.ts): staged the same way, driven
+// with an injected run so no subprocess or Bun global is needed.
 
 async function logicFixture(platform = process.platform) {
   const dir = await mkdtemp(path.join(tmpdir(), "nt-opencode-logic-"));
   await stage(dir, "shared.mjs", sharedUrl, { platform });
-  await stage(dir, "tui-logic.mjs", logicUrl);
-  const mod = await import(pathToFileURL(path.join(dir, "tui-logic.mjs")).href);
+  const mod = await import(pathToFileURL(path.join(dir, "shared.mjs")).href);
   return { dir, mod };
 }
 

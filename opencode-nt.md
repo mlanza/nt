@@ -151,7 +151,7 @@ The pi approach does **not** carry over 1:1 — it decomposes into OpenCode's in
 
 ## TODOs
 
-- TODO [#A] Merge `tui-logic.ts` into `shared.ts` (4 → 3 source files; update spec imports)
+- DONE [#A] Merge `tui-logic.ts` into `shared.ts` (4 → 3 source files; spec imports shared.mjs directly)
 - TODO [#A] Single-writer: only the server posts the transcript ◈ notice; TUI parts do display only (fixes multi-tab duplicates — the Director's four-notice census: three tabs + one server straggler)
 - TODO [#A] Composer-top content view: collapsed one-liner, `/nt` toggle, expanded-by-default polished markdown (design agreed with the Director)
 - TODO [#B] Verify whether `opencode.jsonc` plugin options reach the server part in a live run (TUI side confirmed absent in v2.5.1; env vars reach both)

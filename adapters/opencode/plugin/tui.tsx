@@ -7,10 +7,10 @@
 // failure — immediately in the composer-top and home-footer lines, and on
 // session.created attaches the cached context to the session as a passive
 // instruction entry plus a resume:false synthetic notice. All behavior lives
-// in tui-logic.ts; this shell only renders and wires events.
+// in shared.ts; this shell only renders and wires events.
 import { createSignal } from "solid-js";
 import { Plugin } from "@opencode/plugin/tui";
-import * as logic from "./tui-logic.ts";
+import * as logic from "./shared.ts";
 
 const LOADING_LINE = "nt: loading notebook context…";
 
