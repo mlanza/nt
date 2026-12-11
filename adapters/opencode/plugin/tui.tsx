@@ -6,8 +6,10 @@
 // runs `nt about` at startup (no session needed), shows the result — and any
 // failure — immediately in the composer-top and home-footer lines, and on
 // session.created attaches the cached context to the session as a passive
-// instruction entry plus a resume:false synthetic notice. All behavior lives
-// in shared.ts; this shell only renders and wires events.
+// instruction entry whose first line is the summary. Display only: the
+// transcript ◈ notice is posted by the server part alone (single writer), so
+// multiple tabs cannot post duplicate notices. All behavior lives in
+// shared.ts; this shell only renders and wires events.
 import { createSignal } from "solid-js";
 import { Plugin } from "@opencode/plugin/tui";
 import * as logic from "./shared.ts";

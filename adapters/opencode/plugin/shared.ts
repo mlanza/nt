@@ -253,6 +253,19 @@ export function bootstrappedOutput(params) {
   return withFinalBlankLine(truncateBootstrapOutput(message));
 }
 
+// The transcript ◈ notice is posted by the server part alone — single writer,
+// so multiple TUI tabs cannot each post a duplicate. The notice line travels
+// inside the entry value as its first line, where the server finds it even
+// when the TUI part wrote the entry.
+export function withNoticeLine(line, content) {
+  const trimmed = trimOuterBlankLines(content);
+  return trimmed ? `${line}\n\n${trimmed}\n\n` : "";
+}
+
+export function noticeFromEntryValue(value) {
+  return trimOuterBlankLines(String(value ?? "")).split(/\r?\n/u)[0] ?? "";
+}
+
 export function formatBytes(bytes) {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
@@ -373,8 +386,10 @@ export function sessionMatches(data, directory) {
   return true;
 }
 
-// Attach the startup result to a newly created session: a passive instruction
-// entry the model reads, plus a transcript notice that does not wake it.
+// Attach the startup result to a newly created session as a passive
+// instruction entry whose first line is the summary. Display only: the
+// transcript ◈ notice is the server part's job (single writer), so multiple
+// TUI tabs cannot post duplicates.
 export async function attachToSession(client, sessionID, state) {
   if (!state?.value) return { attached: false, reason: "no-value" };
   try {
@@ -391,13 +406,7 @@ export async function attachToSession(client, sessionID, state) {
     await client.session.instructions.entry.put({
       sessionID,
       key: NT_ABOUT_ENTRY_KEY,
-      value: state.value,
-    });
-    await client.session.synthetic({
-      sessionID,
-      text: state.line,
-      description: state.line,
-      resume: false,
+      value: withNoticeLine(state.line, state.value),
     });
     return { attached: true };
   } catch (error) {

@@ -260,7 +260,11 @@ test("prompt hook expands wikilinks after bootstrapping context", async () => {
 
     assert.equal(f.puts.length, 1);
     assert.equal(f.puts[0].key, "nt-about");
-    assert.match(f.puts[0].value, /^✅ Notebook context\n\n$/);
+    // The entry value leads with the notice line; the content follows it.
+    assert.match(
+      f.puts[0].value,
+      /^nt: preloaded notebook context \(\d+ B\)\.\n\n✅ Notebook context\n\n$/,
+    );
 
     assert.equal(f.synthetics.length, 1);
     assert.equal(f.synthetics[0].sessionID, "session-1");
@@ -429,7 +433,6 @@ test("plugin terms and dotfile cache add the expected arguments", async () => {
 test("resumed sessions and disabled bootstrap skip nt about", async () => {
   for (const config of [
     { history: [{ role: "user", text: "old" }] },
-    { entries: [{ key: "nt-about", value: "already" }] },
     { options: { bootstrap: false } },
   ]) {
     const f = await fixture(config);
@@ -444,6 +447,28 @@ test("resumed sessions and disabled bootstrap skip nt about", async () => {
     } finally {
       await f.close();
     }
+  }
+
+  // An entry the TUI part already wrote: no second run or put, but the
+  // transcript notice is still the server's alone to post — from the
+  // entry's first line, exactly once.
+  const attached = await fixture({
+    entries: [{
+      key: "nt-about",
+      value: "nt: preloaded 1 page\n\n✅ the page",
+    }],
+  });
+  try {
+    await attached.prompt("[[Foo]]");
+    assert.equal(
+      attached.calls.filter((call) => call.argv.includes("about")).length,
+      0,
+    );
+    assert.equal(attached.puts.length, 0);
+    assert.equal(attached.synthetics.length, 1);
+    assert.equal(attached.synthetics[0].text, "nt: preloaded 1 page");
+  } finally {
+    await attached.close();
   }
 
   const f = await fixture();
@@ -468,7 +493,12 @@ test("NTABOUT_TIMEOUT aborts bootstrap and records exit code 124", async () => {
     process.env.NTABOUT_TIMEOUT = "0.05";
     await f.prompt("[[Foo]]");
     assert.equal(f.puts.length, 1);
-    assert.match(f.puts[0].value, /^❌ • exit code 124/);
+    // The value leads with the notice line; the failure detail follows it.
+    assert.match(
+      f.puts[0].value,
+      /^nt: notebook context unavailable — nt about timed out after 0\.05 seconds/,
+    );
+    assert.match(f.puts[0].value, /❌ • exit code 124/);
     assert.match(f.puts[0].value, /timed out after 0\.05 seconds/);
     assert.equal(f.synthetics.length, 1);
     assert.match(
@@ -491,7 +521,11 @@ test("plugin timeout option aborts bootstrap when the env var is absent", async 
   try {
     await f.prompt("[[Foo]]");
     assert.equal(f.puts.length, 1);
-    assert.match(f.puts[0].value, /^❌ • exit code 124/);
+    assert.match(
+      f.puts[0].value,
+      /^nt: notebook context unavailable — nt about timed out after 0\.05 seconds/,
+    );
+    assert.match(f.puts[0].value, /❌ • exit code 124/);
     assert.match(f.puts[0].value, /timed out after 0\.05 seconds/);
   } finally {
     await f.close();
@@ -558,24 +592,33 @@ test("Windows invokes deno with the nt script", async () => {
   }
 });
 
-test("grace window skips server bootstrap when the TUI part writes the entry", async () => {
+test("server posts one notice derived from the TUI part's entry", async () => {
+  const noticeLine = "nt: preloaded 2 notebook pages — You, Director (64 B).";
+  const entryValue = `${noticeLine}\n\n✅ # You\nrules\n# Director\nwants\n\n`;
   let tuiWritten = false;
   const f = await fixture({
     options: { graceMs: 300 },
     listImpl: async () =>
-      (tuiWritten ? [{ key: "nt-about", value: "from tui" }] : []),
+      (tuiWritten ? [{ key: "nt-about", value: entryValue }] : []),
   });
   const timer = setTimeout(() => {
     tuiWritten = true;
   }, 50);
   try {
     await f.prompt("[[Foo]]");
+    // The TUI part won the race: no subprocess run, no second entry put.
     assert.equal(
       f.calls.filter((call) => call.argv.includes("about")).length,
       0,
     );
     assert.equal(f.puts.length, 0);
-    assert.equal(f.synthetics.length, 0);
+    // Single writer: the server alone posts the notice, from the entry's
+    // first line, exactly once — extra tabs and later prompts add none.
+    assert.equal(f.synthetics.length, 1);
+    assert.equal(f.synthetics[0].text, noticeLine);
+    assert.equal(f.synthetics[0].resume, false);
+    await f.prompt("[[Foo]] again");
+    assert.equal(f.synthetics.length, 1);
   } finally {
     clearTimeout(timer);
     await f.close();
@@ -735,7 +778,7 @@ test("tui session matching filters child and foreign-directory sessions", async 
   }
 });
 
-test("tui attach puts the entry and a resume:false synthetic notice", async () => {
+test("tui attach puts the entry only; the server owns the notice", async () => {
   const { dir, mod } = await logicFixture();
   try {
     const puts = [];
@@ -763,17 +806,13 @@ test("tui attach puts the entry and a resume:false synthetic notice", async () =
     assert.equal(puts.length, 1);
     assert.equal(puts[0].sessionID, "ses_1");
     assert.equal(puts[0].key, "nt-about");
-    assert.equal(puts[0].value, "notebook output");
-    assert.deepEqual(synthetics, [
-      {
-        sessionID: "ses_1",
-        text: "nt: preloaded 1 page",
-        description: "nt: preloaded 1 page",
-        resume: false,
-      },
-    ]);
-
-    // An entry the server part already wrote means no duplicate notice.
+    // First line of the value is the notice line the server will read back.
+    assert.equal(
+      puts[0].value,
+      "nt: preloaded 1 page\n\nnotebook output\n\n",
+    );
+    // Display only: the TUI never posts the transcript notice.
+    assert.deepEqual(synthetics, []);
     const existing = {
       session: {
         instructions: {

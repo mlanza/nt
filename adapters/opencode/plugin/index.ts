@@ -8,11 +8,13 @@
 //   * expose a `terms` tool backed by `nt about`;
 //   * provide `/raw <prompt>` for input that must reach the model unchanged.
 //
-// The TUI part (tui.tsx) preloads at TUI startup so the context and its load
-// errors are visible before prompt entry; on session.created it writes the
-// entry and transcript notice itself. This part's bootstrap is the fallback
-// for headless runs (opencode serve, SDK), and it waits briefly (graceMs) for
-// the TUI part's entry before spending its own subprocess run.
+// The TUI part (tui.tsx) preloads nt about at TUI startup so the context and
+// its load errors are visible before prompt entry; on session.created it
+// writes the instruction entry itself. This part is the single writer of the
+// transcript ◈ notice — one per session regardless of how many TUI tabs saw
+// the event — and the fallback bootstrap for headless runs (opencode serve,
+// SDK), waiting briefly (graceMs) for the TUI part's entry before spending
+// its own subprocess run.
 import {
   NT_ABOUT_ENTRY_KEY,
   NTABOUT_TIMEOUT_EXIT_CODE,
@@ -21,6 +23,7 @@ import {
   getTimeoutMs,
   launchedWithContinueFlag,
   launchedWithNoNtAboutFlag,
+  noticeFromEntryValue,
   runNtAbout,
   runNtExpand,
   summarizeNotebook,
@@ -29,6 +32,7 @@ import {
   truncateTermsOutput,
   unique,
   withFinalBlankLine,
+  withNoticeLine,
 } from "./shared.ts";
 
 const GRACE_POLL_MS = 100;
@@ -71,10 +75,21 @@ export async function setup(ctx) {
     }
   }
 
-  async function entryExists(sessionID) {
-    const existing = await ctx.session.instructions.entry.list({ sessionID });
-    return Array.isArray(existing) &&
-      existing.some((entry) => entry.key === NT_ABOUT_ENTRY_KEY);
+  async function findEntry(sessionID) {
+    const listed = await ctx.session.instructions.entry.list({ sessionID });
+    const entries = listed?.data ?? listed;
+    return Array.isArray(entries)
+      ? entries.find((entry) => entry?.key === NT_ABOUT_ENTRY_KEY)
+      : undefined;
+  }
+
+  // The server is the single writer of the transcript ◈ notice: the TUI part
+  // only writes the instruction entry (and multiple tabs each see
+  // session.created), so only this process can post the notice exactly once.
+  // When the TUI part wrote the entry, its first line carries the summary.
+  async function noticeFromExistingEntry(sessionID, entry) {
+    const text = entry ? noticeFromEntryValue(entry.value) : "";
+    if (text) await postBootstrapNotice(sessionID, text);
   }
 
   async function ensureBootstrap(sessionID, cwd) {
@@ -88,19 +103,23 @@ export async function setup(ctx) {
         const history = await ctx.session.context({ sessionID });
         if (Array.isArray(history) && history.length > 0) return;
 
-        if (await entryExists(sessionID)) return;
-
         // The TUI part of this plugin preloads nt about at TUI startup and
         // writes the entry on session.created — usually before this handler
         // can act. Wait briefly for that put before spending a subprocess
         // run; headless deployments pay a one-time graceMs delay instead.
+        // Either way, the notice below is still ours alone to post.
         const graceMs = Number(ctx.options?.graceMs) > 0
           ? Number(ctx.options?.graceMs)
           : GRACE_MS_DEFAULT;
         const deadline = Date.now() + graceMs;
-        while (Date.now() < deadline) {
+        let existing = await findEntry(sessionID);
+        while (!existing && Date.now() < deadline) {
           await sleep(Math.min(GRACE_POLL_MS, Math.max(1, deadline - Date.now())));
-          if (await entryExists(sessionID)) return;
+          existing = await findEntry(sessionID);
+        }
+        if (existing) {
+          await noticeFromExistingEntry(sessionID, existing);
+          return;
         }
 
         const rawTerms = termsOption(ctx.options);
@@ -127,13 +146,26 @@ export async function setup(ctx) {
           } seconds (NTABOUT_TIMEOUT).`
           : "";
 
-        const value = bootstrappedOutput({
-          success,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          exitCode,
-          detail,
-        });
+        const line = success
+          ? summarizeNotebook(result.stdout)
+          : summarizeNotebookFailure({
+            exitCode,
+            stderr: result.stderr,
+            detail,
+          });
+
+        // First line of the value is the summary line, so a later handler
+        // (or a headless restart) can recover the notice text from the entry.
+        const value = withNoticeLine(
+          line,
+          bootstrappedOutput({
+            success,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exitCode,
+            detail,
+          }),
+        );
 
         if (value) {
           await ctx.session.instructions.entry.put({
@@ -142,14 +174,6 @@ export async function setup(ctx) {
             value,
           });
         }
-
-        const line = success
-          ? summarizeNotebook(result.stdout)
-          : summarizeNotebookFailure({
-            exitCode,
-            stderr: result.stderr,
-            detail,
-          });
 
         await postBootstrapNotice(sessionID, line);
       } catch (error) {

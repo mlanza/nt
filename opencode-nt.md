@@ -10,7 +10,7 @@ Scratchpad for cloning the pi `nt.ts` extension (`adapters/pi/nt.ts`) as an Open
 
 **Why five files:** OpenCode V2 demands two processes — server part (`index.ts`) and TUI part (`tui.tsx`) — joined by `package.json`. `shared.ts` is the single logic home both import; `tui-logic.ts` exists only because Node cannot execute JSX, so TUI logic must be testable outside the render shell. **Simplification available:** merge `tui-logic.ts` into `shared.ts` → three source files, the floor OpenCode permits. A one-file equivalent of pi's `nt.ts` is not possible on this platform.
 
-**Open work, in priority order:** the single-writer fix (only the server posts the transcript ◈ notice; tabs currently each post one, which is why the Director saw four); the composer-top content view (collapsed one-liner, `/nt` toggle, expanded-by-default polished markdown — agreed design, unbuilt; probed: long synthetics are swallowed by the transcript display though the model reads them fully); server-part options plumbing verification; pre-existing `about-cache-location` spec failure (broken before this work began).
+**Open work, in priority order:** the composer-top content view (collapsed one-liner, `/nt` toggle, expanded-by-default polished markdown — agreed design, unbuilt; probed: long synthetics are swallowed by the transcript display though the model reads them fully); server-part options plumbing verification; pre-existing `about-cache-location` spec failure (broken before this work began). **Done this session:** `tui-logic.ts` merged into `shared.ts` (three source files, the platform floor) and the single-writer notice fix — the entry value now leads with the summary line, the TUI part is display-only on attach, and the server part alone posts the transcript ◈ notice, exactly once per session, whether or not it wrote the entry itself.
 
 **Method notes that earned their keep:** drive the TUI through a pty and decode captures with a terminal emulator (pyte) — grepping raw captures lies, because cell-painted text interleaves cursor codes; plugin `console.error` never reaches `opencode.log`; `plugins=N` in logs is server-wide, not location evidence; stage everything until the Director calls it proven.
 
@@ -152,7 +152,7 @@ The pi approach does **not** carry over 1:1 — it decomposes into OpenCode's in
 ## TODOs
 
 - DONE [#A] Merge `tui-logic.ts` into `shared.ts` (4 → 3 source files; spec imports shared.mjs directly)
-- TODO [#A] Single-writer: only the server posts the transcript ◈ notice; TUI parts do display only (fixes multi-tab duplicates — the Director's four-notice census: three tabs + one server straggler)
+- DONE [#A] Single-writer notice: the entry value leads with the summary line (withNoticeLine/noticeFromEntryValue in shared.ts); the TUI part puts the entry only; the server part alone posts the ◈ notice, exactly once per session, derived from the entry's first line when the TUI won the race (fixes the Director's four-notice census: three tabs + one server straggler)
 - TODO [#A] Composer-top content view: collapsed one-liner, `/nt` toggle, expanded-by-default polished markdown (design agreed with the Director)
 - TODO [#B] Verify whether `opencode.jsonc` plugin options reach the server part in a live run (TUI side confirmed absent in v2.5.1; env vars reach both)
 - TODO [#B] Fix pre-existing `about-cache-location.tests.ps1` failure (broken before this work)
