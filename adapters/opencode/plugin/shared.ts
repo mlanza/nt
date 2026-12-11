@@ -18,7 +18,6 @@ export const EXPAND_TIMEOUT_MS = 10_000;
 export const MAX_LINES = 2_000;
 export const MAX_BYTES = 50 * 1024;
 export const TERM_PATTERN = /\[\[[^\]\r\n]+\]\]/u;
-export const MAGIC_PHRASE_MARKER = "[nt test magic phrase]";
 
 const isWindows = process.platform === "win32";
 
@@ -288,28 +287,4 @@ export function summarizeNotebookFailure(params) {
   return `nt: notebook context unavailable — ${reason}${
     first ? `: ${first}` : ""
   }`;
-}
-
-// Magic-phrase test mode: a distinctive line that can only reach the model
-// through the preloaded entry, so a human can verify the pipeline by asking
-// the model to name it. Plugin option `magicPhrase` or env NT_MAGIC_PHRASE.
-export function magicPhraseFrom(options, env = process.env) {
-  const fromOptions = options?.magicPhrase;
-  if (fromOptions !== undefined && fromOptions !== null &&
-      String(fromOptions).trim()) {
-    return String(fromOptions).trim();
-  }
-  const fromEnv = env.NT_MAGIC_PHRASE;
-  if (fromEnv !== undefined && fromEnv.trim()) return fromEnv.trim();
-  return undefined;
-}
-
-export function withMagicPhrase(value, phrase) {
-  if (!phrase) return value;
-  const prefix = `${MAGIC_PHRASE_MARKER} ${phrase}\n\n`;
-  return value ? `${prefix}${value}` : `${prefix}\n`;
-}
-
-export function magicSummaryTag(phrase) {
-  return phrase ? ` [magic: ${phrase}]` : "";
 }

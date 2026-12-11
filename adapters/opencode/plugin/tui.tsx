@@ -45,7 +45,7 @@ export default Plugin.define({
         const line = `nt: notebook context unavailable — ${
           error?.message ?? error
         }`;
-        state = { success: false, line, value: "", phrase: undefined, exitCode: 1, detail: "" };
+        state = { success: false, line, value: "", exitCode: 1, detail: "" };
         setSummary(line);
       }
       // Report the load before prompt entry, success or failure alike.

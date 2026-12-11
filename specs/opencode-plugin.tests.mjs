@@ -191,10 +191,8 @@ async function fixture({
   const previousNoBootstrap = process.env.NTABOUT_NO_BOOTSTRAP;
   const previousTimeout = process.env.NTABOUT_TIMEOUT;
   const previousConfig = process.env.NOTE_CONFIG;
-  const previousMagic = process.env.NT_MAGIC_PHRASE;
   delete process.env.NTABOUT_NO_BOOTSTRAP;
   delete process.env.NTABOUT_TIMEOUT;
-  delete process.env.NT_MAGIC_PHRASE;
   if (config === undefined) delete process.env.NOTE_CONFIG;
   else process.env.NOTE_CONFIG = config;
 
@@ -237,8 +235,6 @@ async function fixture({
       else process.env.NTABOUT_TIMEOUT = previousTimeout;
       if (previousConfig === undefined) delete process.env.NOTE_CONFIG;
       else process.env.NOTE_CONFIG = previousConfig;
-      if (previousMagic === undefined) delete process.env.NT_MAGIC_PHRASE;
-      else process.env.NT_MAGIC_PHRASE = previousMagic;
     },
   };
 }
@@ -587,21 +583,6 @@ test("grace window skips server bootstrap when the TUI part writes the entry", a
   }
 });
 
-test("magic phrase reaches the entry value and the notice", async () => {
-  const f = await fixture({ options: { magicPhrase: "PINEAPPLE-TEST-7c3f" } });
-  try {
-    await f.prompt("[[Foo]]");
-    assert.equal(f.puts.length, 1);
-    assert.match(
-      f.puts[0].value,
-      /^\[nt test magic phrase\] PINEAPPLE-TEST-7c3f\n\n✅ Notebook context\n\n$/,
-    );
-    assert.match(f.synthetics[0].text, / \[magic: PINEAPPLE-TEST-7c3f\]$/);
-  } finally {
-    await f.close();
-  }
-});
-
 // TUI-part logic (tui-logic.ts): staged the same way, driven with an
 // injected run so no subprocess or Bun global is needed.
 
@@ -637,24 +618,6 @@ test("tui startup bootstrap summarizes pages and builds the entry value", async 
       /^nt: preloaded 2 notebook pages — You, Director \(\d+ B\)\.$/,
     );
     assert.match(state.value, /^✅ # You\nrules\n# Director\nwants\n\n$/);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("tui startup bootstrap folds the magic phrase into value and line", async () => {
-  const { dir, mod } = await logicFixture();
-  try {
-    const state = await mod.runStartupBootstrap(
-      { magicPhrase: "PINEAPPLE-TEST-7c3f" },
-      {},
-      async () => ({ code: 0, stdout: "# You\nrules\n", stderr: "" }),
-    );
-    assert.match(
-      state.value,
-      /^\[nt test magic phrase\] PINEAPPLE-TEST-7c3f\n\n✅ # You\nrules\n\n$/,
-    );
-    assert.match(state.line, / \[magic: PINEAPPLE-TEST-7c3f\]$/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

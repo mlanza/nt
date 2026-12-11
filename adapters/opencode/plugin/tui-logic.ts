@@ -6,13 +6,10 @@ import {
   NTABOUT_TIMEOUT_EXIT_CODE,
   bootstrappedOutput,
   getTimeoutMs,
-  magicPhraseFrom,
-  magicSummaryTag,
   runNtAbout,
   summarizeNotebook,
   summarizeNotebookFailure,
   termsOption,
-  withMagicPhrase,
 } from "./shared.ts";
 
 export function tuiBootstrapDisabled(options, env = process.env, argv = process.argv) {
@@ -36,7 +33,7 @@ export function bootstrapArgs(options) {
 
 // Run nt about at TUI startup (no session exists yet). Returns the one-line
 // summary for on-screen display plus the full entry value for the session
-// attach, with the optional test magic phrase folded into both.
+// attach.
 export async function runStartupBootstrap(options, env = process.env, run = runNtAbout) {
   const timeoutMs = getTimeoutMs(env, options?.timeout);
   const result = await run(bootstrapArgs(options), { timeoutMs, env });
@@ -48,25 +45,14 @@ export async function runStartupBootstrap(options, env = process.env, run = runN
   const line = success
     ? summarizeNotebook(result.stdout)
     : summarizeNotebookFailure({ exitCode, stderr: result.stderr, detail });
-  const phrase = magicPhraseFrom(options, env);
-  const value = withMagicPhrase(
-    bootstrappedOutput({
-      success,
-      stdout: result.stdout,
-      stderr: result.stderr,
-      exitCode,
-      detail,
-    }),
-    phrase,
-  );
-  return {
+  const value = bootstrappedOutput({
     success,
+    stdout: result.stdout,
+    stderr: result.stderr,
     exitCode,
     detail,
-    phrase,
-    line: `${line}${magicSummaryTag(phrase)}`,
-    value,
-  };
+  });
+  return { success, exitCode, detail, line, value };
 }
 
 // Pi parity: the preload outcome is reported before prompt entry. Success

@@ -203,7 +203,7 @@ with options:
 Use an absolute path, or a path relative to the config file. Global and project
 registrations of the same package dedupe cleanly. Note that in v2.5.1 plugin
 options reach the server part only; the TUI part reads environment variables
-(`NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`, `NT_MAGIC_PHRASE`). The package has two
+(`NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`). The package has two
 parts that load together: the server plugin (prompt expansion, `terms` tool,
 `/raw`, and the headless bootstrap fallback) and a TUI plugin that starts with
 the terminal UI itself. The TUI creates no session until the first prompt is
@@ -221,9 +221,7 @@ when the session appears. The adapter mirrors the Pi extension:
   as `<context>` on the first model call without queuing a message or asking the
   model to react to it.
 - A one-line synthetic notice is placed above the first prompt, naming the pages
-  that were loaded. It does not start a model turn. (Set `magicPhrase` — see the
-  options table — to verify the pipeline: the phrase then appears on screen and
-  in the model's context, so asking the model to name it is a live test.)
+  that were loaded. It does not start a model turn.
 - Every admitted prompt containing `[[...]]` is rewritten through `nt expand`.
 - The `terms` tool runs `nt about --seeded wide <terms> --rcfiles` against the
   external notebook.
@@ -242,7 +240,6 @@ Plugin options:
 | `timeout` | `10` | Seconds before bootstrap is aborted. `NTABOUT_TIMEOUT` takes precedence when set. |
 | `expand` | `true` | Set to `false` to disable prompt expansion while keeping bootstrap and `terms`. |
 | `graceMs` | `600` | How long the server part waits for the TUI part's preload before running its own (headless fallback). |
-| `magicPhrase` | none | Test hook: prepend a marked phrase to the preloaded context and show it in the status line, so the pipeline can be verified by asking the model to name it. `NT_MAGIC_PHRASE` does the same. |
 
 The adapter also honors `[cache] location = "dotfile"` from `config.toml` (or
 `NOTE_CONFIG`) by adding `--dotfile` to both bootstrap and `terms` invocations.

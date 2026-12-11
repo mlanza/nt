@@ -21,8 +21,6 @@ import {
   getTimeoutMs,
   launchedWithContinueFlag,
   launchedWithNoNtAboutFlag,
-  magicPhraseFrom,
-  magicSummaryTag,
   runNtAbout,
   runNtExpand,
   summarizeNotebook,
@@ -31,7 +29,6 @@ import {
   truncateTermsOutput,
   unique,
   withFinalBlankLine,
-  withMagicPhrase,
 } from "./shared.ts";
 
 const GRACE_POLL_MS = 100;
@@ -130,17 +127,13 @@ export async function setup(ctx) {
           } seconds (NTABOUT_TIMEOUT).`
           : "";
 
-        const phrase = magicPhraseFrom(ctx.options, process.env);
-        const value = withMagicPhrase(
-          bootstrappedOutput({
-            success,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exitCode,
-            detail,
-          }),
-          phrase,
-        );
+        const value = bootstrappedOutput({
+          success,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode,
+          detail,
+        });
 
         if (value) {
           await ctx.session.instructions.entry.put({
@@ -150,13 +143,13 @@ export async function setup(ctx) {
           });
         }
 
-        const line = `${success
+        const line = success
           ? summarizeNotebook(result.stdout)
           : summarizeNotebookFailure({
             exitCode,
             stderr: result.stderr,
             detail,
-          })}${magicSummaryTag(phrase)}`;
+          });
 
         await postBootstrapNotice(sessionID, line);
       } catch (error) {
