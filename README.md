@@ -231,6 +231,10 @@ when the session appears. The adapter mirrors the Pi extension:
 Continued and resumed sessions are not seeded, and child/subagent sessions are
 never seeded.
 
+Design rationale — why the package has two parts, what the platform will not
+allow, and which claims are proven versus pending — lives in
+[`opencode-nt.md`](opencode-nt.md).
+
 Plugin options:
 
 | Option | Default | Meaning |
