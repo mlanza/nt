@@ -108,7 +108,9 @@ The magic-phrase test stalled on the Director's side ("nothing"), while every pt
 
 Per the Director's direction, the test now forces display unconditionally - no env var, no subprocess dependency: tui.tsx shows a `NT TEST` banner line in both slots at setup plus a `NT TEST` toast. When nt about finishes, the banner swaps to the real summary (proving the reactive update). If the banner shows but the summary never replaces it, the subprocess is the problem in his environment; if nothing shows at all, the TUI part is not loading - registration/location issue.
 
-## Director's live test (ready)
+## Director's live test (historical)
+
+> The magic-phrase hook this procedure used has been nixed (commit 4110ddf). The test itself passed live; future pipeline checks ask the model to name the preloaded pages instead.
 
 ```bash
 NT_MAGIC_PHRASE=PINEAPPLE-CHESS-CLUB-7c3f9a opencode
