@@ -13,7 +13,6 @@
 // entry and transcript notice itself. This part's bootstrap is the fallback
 // for headless runs (opencode serve, SDK), and it waits briefly (graceMs) for
 // the TUI part's entry before spending its own subprocess run.
-import * as fs from "node:fs";
 import {
   NT_ABOUT_ENTRY_KEY,
   NTABOUT_TIMEOUT_EXIT_CODE,
@@ -52,15 +51,6 @@ function bootstrapDisabled(ctx) {
 }
 
 export async function setup(ctx) {
-  // Howdy log: unconditional ground truth that the server part loaded.
-  try {
-    fs.appendFileSync(
-      "/tmp/nt-howdy.log",
-      `${new Date().toISOString()} [server] exec=${process.execPath} ` +
-        `argv=${JSON.stringify(process.argv)} dir=${ctx.location?.directory}\n`,
-    );
-  } catch {}
-
   const registrations = [];
   const abort = new AbortController();
 

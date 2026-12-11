@@ -88,7 +88,17 @@ The Director asked for one confirming test of the preload itself, since earlier 
 - Server-part receipt of `opencode.jsonc` options remains unverified: plugin `console.error` doesn't surface in `opencode.log`, and the persistent server caches plugin setups per location, so behavioral probing needs a fresh server. Mocked tests cover option *logic* only.
 - Practical consequence: env vars (`NT_MAGIC_PHRASE`, `NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`) are the only knobs proven to reach **both** parts consistently.
 
-## Display-first diagnostic (current)
+## Resolution (live test PASSED)
+
+The Director's live test passed end to end: launching OpenCode in this repo showed the preload line before prompt entry, and on his first prompt the model named his notebook pages (You, Director, Committing Changes, +1). The mystery of "nothing" was a workflow mismatch, not a defect: he opens OpenCode in new tabs across different folders, and the plugin was registered only in this repo's opencode.jsonc — location-scoped, so other folders showed nothing by design.
+
+Fix: global registration at `~/.config/opencode/opencode.jsonc` pointing at the adapter (absolute path), making it behave like the pi extension in every folder. Verified with the pty drive from `/tmp/plaindir` (the exact scenario that reproduced his symptom): the preload line now appears there. Double registration (global + repo-local) dedupes cleanly - a repo drive shows exactly one status line.
+
+Tooling lesson worth keeping: grepping raw TUI captures lies - cell-based painting interleaves cursor codes between words. Decode with a terminal emulator (pyte) before believing any capture. Several false "it's not rendering" readings came from this.
+
+Howdy scaffolding (forced toast, Howdy banner, /tmp/nt-howdy.log) was stripped after the proof; production behavior restored.
+
+## Display-first diagnostic (superseded)
 
 The magic-phrase test stalled on the Director's side ("nothing"), while every pty drive from this repo rendered all channels. Findings from the hunt:
 
@@ -135,7 +145,9 @@ The pi approach does **not** carry over 1:1 — it decomposes into OpenCode's in
 - DONE [#B] Keep synthetic summary to one line (page list trimmed to 3 names)
 - DONE [#B] Wire `package.json` exports (`.` + `./tui`) and update README install docs
 - DONE [#B] Dedupe bootstrap runs between TUI and server parts (server grace-waits `graceMs` for the TUI part's entry put; entry-exists check skips its own run and synthetic)
-- DOING [#A] Director's live test: fresh `opencode` in this repo, magic phrase `PINEAPPLE-CHESS-CLUB-7c3f9a` on screen and in the model's context
-- TODO [#B] Full end-to-end drive with the production plugin (pty harness, /tmp/ntprobe/drive.py) once the live test passes
+- DONE [#A] Director's live test: preload visible pre-prompt; model named the notebook pages on the first prompt
+- DONE [#B] Global registration (`~/.config/opencode/opencode.jsonc`) so every folder gets the adapter, matching the pi experience
+- TODO [#B] Verify whether `opencode.jsonc` plugin options reach the server part in a live run (TUI side confirmed absent in v2.5.1; env vars reach both)
+- DONE [#B] End-to-end drives: repo and foreign folder, production plugin, single status line each
 - TODO [#C] Explore richer display: full bootstrap content in a `session.panel` contribution (`/nt` command opens it)
 - TODO [#C] Consider refreshing the preload on `/new` sessions instead of reusing the TUI-lifetime cache

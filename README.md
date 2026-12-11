@@ -167,8 +167,22 @@ unless you use `/raw`.
 
 #### OpenCode
 
-OpenCode V2 loads a local plugin directory from `opencode.json(c)`. Point it at
-this adapter:
+OpenCode V2 loads a local plugin directory from `opencode.json(c)`. The plugin
+is location-scoped: it is active wherever its config registers it. To mirror
+the Pi experience in every folder, register it globally in
+`~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "/Users/you/.local/share/nt/adapters/opencode/plugin"
+  ]
+}
+```
+
+A project can also register it alone in that project's own `opencode.json(c)`,
+with options:
 
 ```jsonc
 {
@@ -186,7 +200,10 @@ this adapter:
 }
 ```
 
-Use an absolute path, or a path relative to the config file. The package has two
+Use an absolute path, or a path relative to the config file. Global and project
+registrations of the same package dedupe cleanly. Note that in v2.5.1 plugin
+options reach the server part only; the TUI part reads environment variables
+(`NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`, `NT_MAGIC_PHRASE`). The package has two
 parts that load together: the server plugin (prompt expansion, `terms` tool,
 `/raw`, and the headless bootstrap fallback) and a TUI plugin that starts with
 the terminal UI itself. The TUI creates no session until the first prompt is
