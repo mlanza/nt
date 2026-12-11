@@ -1,246 +1,44 @@
 // @ts-nocheck
-// OpenCode V2 server plugin: the second-brain adapter.
+// OpenCode V2 server plugin: the second-brain adapter (server part).
 //
-// This mirrors adapters/pi/nt.ts:
+// The plugin package has two parts; this one runs in the server:
 //   * preload `nt about --seeded wide --rcfiles` into a new session as passive
 //     context (an instruction entry, so it never queues a model turn);
 //   * expand terms in every admitted prompt through `nt expand`;
 //   * expose a `terms` tool backed by `nt about`;
 //   * provide `/raw <prompt>` for input that must reach the model unchanged.
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import * as path from "node:path";
-import process from "node:process";
-import { fileURLToPath } from "node:url";
+//
+// The TUI part (tui.tsx) preloads at TUI startup so the context and its load
+// errors are visible before prompt entry; on session.created it writes the
+// entry and transcript notice itself. This part's bootstrap is the fallback
+// for headless runs (opencode serve, SDK), and it waits briefly (graceMs) for
+// the TUI part's entry before spending its own subprocess run.
+import {
+  NT_ABOUT_ENTRY_KEY,
+  NTABOUT_TIMEOUT_EXIT_CODE,
+  bootstrappedOutput,
+  buildBootstrapMessage,
+  getTimeoutMs,
+  launchedWithContinueFlag,
+  launchedWithNoNtAboutFlag,
+  magicPhraseFrom,
+  magicSummaryTag,
+  runNtAbout,
+  runNtExpand,
+  summarizeNotebook,
+  summarizeNotebookFailure,
+  termsOption,
+  truncateTermsOutput,
+  unique,
+  withFinalBlankLine,
+  withMagicPhrase,
+} from "./shared.ts";
 
-const adapterDir = path.dirname(fileURLToPath(import.meta.url));
-const ntScript = path.join(adapterDir, "..", "..", "..", "bin", "nt");
+const GRACE_POLL_MS = 100;
+const GRACE_MS_DEFAULT = 600;
 
-const NT_ABOUT_ENTRY_KEY = "nt-about";
-const NTABOUT_TIMEOUT_DEFAULT_MS = 10_000;
-const NTABOUT_TIMEOUT_EXIT_CODE = 124;
-const EXPAND_TIMEOUT_MS = 10_000;
-const MAX_LINES = 2_000;
-const MAX_BYTES = 50 * 1024;
-const TERM_PATTERN = /\[\[[^\]\r\n]+\]\]/u;
-
-const isWindows = process.platform === "win32";
-
-function unique(items) {
-  return [...new Set(items)];
-}
-
-function trimOuterBlankLines(text) {
-  return String(text ?? "")
-    .replace(/^(?:[\t ]*\r?\n)+/u, "")
-    .replace(/(?:\r?\n[\t ]*)+$/u, "");
-}
-
-function withFinalBlankLine(text) {
-  const trimmed = trimOuterBlankLines(text);
-  return trimmed ? `${trimmed}\n\n` : "";
-}
-
-function buildBootstrapMessage(params) {
-  const { success, stdout, stderr, exitCode, detail = "" } = params;
-  const header = `${success ? "✅" : "❌"}${success ? "" : ` • exit code ${exitCode}`}`;
-  const out = trimOuterBlankLines(stdout);
-  const sections = [out ? `${header} ${out}` : header];
-  if (detail) sections.push(detail);
-  const err = trimOuterBlankLines(stderr);
-  if (err) sections.push("", err);
-
-  return sections.join("\n");
-}
-
-function splitLinesForCounting(content) {
-  if (content.length === 0) return [];
-  const lines = content.split("\n");
-  if (content.endsWith("\n")) lines.pop();
-  return lines;
-}
-
-// Port of the Pi truncateHead helper (2000 lines / 50KB, whichever comes first).
-function truncateHead(content, options = {}) {
-  const maxLines = options.maxLines ?? MAX_LINES;
-  const maxBytes = options.maxBytes ?? MAX_BYTES;
-  const totalBytes = Buffer.byteLength(content, "utf-8");
-  const lines = splitLinesForCounting(content);
-
-  if (lines.length <= maxLines && totalBytes <= maxBytes) {
-    return { content, truncated: false };
-  }
-
-  if (Buffer.byteLength(lines[0], "utf-8") > maxBytes) {
-    return { content: "", truncated: true };
-  }
-
-  const kept = [];
-  let bytes = 0;
-  for (let i = 0; i < lines.length && i < maxLines; i += 1) {
-    const line = lines[i];
-    const lineBytes = Buffer.byteLength(line, "utf-8") + (i > 0 ? 1 : 0);
-    if (bytes + lineBytes > maxBytes) break;
-    kept.push(line);
-    bytes += lineBytes;
-  }
-
-  return { content: kept.join("\n"), truncated: true };
-}
-
-function truncateBootstrapOutput(text) {
-  const output = truncateHead(text);
-  return (
-    output.content +
-    (output.truncated
-      ? "\n\n[nt about output truncated at 2000 lines or 50KB.]"
-      : "")
-  );
-}
-
-function truncateTermsOutput(text) {
-  const output = truncateHead(text);
-  return (
-    output.content +
-    (output.truncated
-      ? "\n\n[Notebook output truncated at 2000 lines or 50KB. Request fewer terms to narrow the lookup.]"
-      : "")
-  );
-}
-
-function launchedWithContinueFlag(argv = process.argv) {
-  const args = Array.isArray(argv) ? argv.slice(2) : [];
-  for (const arg of args) {
-    if (arg === "-c" || arg === "--continue") return true;
-    if (arg.startsWith("--continue=")) return true;
-  }
-  return false;
-}
-
-function launchedWithNoNtAboutFlag(argv = process.argv) {
-  const args = Array.isArray(argv) ? argv.slice(2) : [];
-  return args.includes("--no-ntabout");
-}
-
-function timeoutMsFromValue(value) {
-  const seconds = Number(value);
-  return Number.isFinite(seconds) && seconds > 0 &&
-      seconds * 1000 <= 2_147_483_647
-    ? seconds * 1000
-    : undefined;
-}
-
-function getTimeoutMs(env = process.env, option) {
-  // NTABOUT_TIMEOUT mirrors the Pi adapter; the plugin option is the OpenCode
-  // equivalent for people who never launch through a shell.
-  if (env.NTABOUT_TIMEOUT !== undefined && env.NTABOUT_TIMEOUT !== "") {
-    return timeoutMsFromValue(env.NTABOUT_TIMEOUT) ?? NTABOUT_TIMEOUT_DEFAULT_MS;
-  }
-  return timeoutMsFromValue(option) ?? NTABOUT_TIMEOUT_DEFAULT_MS;
-}
-
-async function ntAboutCacheArgs(env = process.env) {
-  const configPath = env.NOTE_CONFIG ??
-    path.join(homedir(), ".config", "nt", "config.toml");
-  try {
-    const config = await readFile(configPath, "utf8");
-    const cache = config.match(
-      /^\[cache\][^\r\n]*\r?\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m,
-    )?.[1] ?? "";
-    return /^\s*location\s*=\s*["']dotfile["']\s*(?:#.*)?$/m.test(cache)
-      ? ["--dotfile"]
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-// Resolve with captured output, even when the process is aborted by a timeout.
-async function runCommand(command, args, options = {}) {
-  const { cwd, signal, timeoutMs } = options;
-  const controller = new AbortController();
-  let timedOut = false;
-
-  const abortFromCaller = () => controller.abort();
-  if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener("abort", abortFromCaller, { once: true });
-  }
-
-  const timer = timeoutMs && timeoutMs > 0
-    ? setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs)
-    : undefined;
-
-  try {
-    const proc = Bun.spawn([command, ...args], {
-      cwd,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      signal: controller.signal,
-    });
-
-    let stdout = "";
-    let stderr = "";
-    try {
-      stdout = await new Response(proc.stdout).text();
-    } catch {
-      // An aborted process can close its pipe before the body is read.
-    }
-    try {
-      stderr = await new Response(proc.stderr).text();
-    } catch {
-      // Same as above.
-    }
-
-    const code = await proc.exited;
-    return { code, stdout, stderr, timedOut };
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (signal) signal.removeEventListener("abort", abortFromCaller);
-  }
-}
-
-async function runNtAbout(terms, options = {}) {
-  const args = [...terms, ...await ntAboutCacheArgs()];
-  // Windows cannot directly spawn the nt batch shim or honor its shebang.
-  if (isWindows) {
-    return runCommand("deno", [
-      "run",
-      "--allow-run",
-      "--allow-read",
-      "--allow-env",
-      ntScript,
-      "about",
-      ...args,
-    ], options);
-  }
-  return runCommand("nt", ["about", ...args], options);
-}
-
-async function runNtExpand(text, options = {}) {
-  if (isWindows) {
-    return runCommand("deno", [
-      "run",
-      "--allow-run",
-      "--allow-read",
-      "--allow-env",
-      ntScript,
-      "expand",
-      text,
-    ], options);
-  }
-  return runCommand("nt", ["expand", text], options);
-}
-
-function termsOption(options) {
-  const value = options?.terms;
-  if (value === undefined || value === null) return undefined;
-  if (Array.isArray(value)) return JSON.stringify(value);
-  return String(value);
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function bootstrapDisabled(ctx) {
@@ -250,56 +48,6 @@ function bootstrapDisabled(ctx) {
   if (launchedWithNoNtAboutFlag()) return true;
   if (launchedWithContinueFlag()) return true;
   return false;
-}
-
-function bootstrappedOutput(params) {
-  const { success, stdout, stderr, exitCode, detail = "" } = params;
-  if (success && !String(stdout ?? "").trim() && !String(stderr ?? "").trim()) {
-    return "";
-  }
-  const message = buildBootstrapMessage({
-    success,
-    stdout: stdout ?? "",
-    stderr: stderr ?? "",
-    exitCode,
-    detail,
-  });
-  return withFinalBlankLine(truncateBootstrapOutput(message));
-}
-
-function formatBytes(bytes) {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-// nt about emits one `# Page` heading per seeded page. A short list is more
-// useful above the first prompt than a line/byte count alone.
-function summarizeNotebook(stdout) {
-  const text = trimOuterBlankLines(stdout);
-  const pages = [];
-  for (const line of text.split(/\r?\n/u)) {
-    const match = /^#\s+(.+?)\s*$/u.exec(line);
-    if (match) pages.push(match[1]);
-  }
-
-  const size = formatBytes(Buffer.byteLength(text, "utf-8"));
-  if (!pages.length) return `nt: preloaded notebook context (${size}).`;
-
-  const shown = pages.slice(0, 6);
-  const more = pages.length > shown.length
-    ? ` +${pages.length - shown.length} more`
-    : "";
-  return `nt: preloaded ${pages.length} notebook page${
-    pages.length === 1 ? "" : "s"
-  } — ${shown.join(", ")}${more} (${size}).`;
-}
-
-function summarizeNotebookFailure(params) {
-  const { exitCode, stderr, detail = "" } = params;
-  const first = trimOuterBlankLines(stderr).split(/\r?\n/u)[0];
-  const reason = detail || `exit code ${exitCode}`;
-  return `nt: notebook context unavailable — ${reason}${
-    first ? `: ${first}` : ""
-  }`;
 }
 
 export async function setup(ctx) {
@@ -326,6 +74,12 @@ export async function setup(ctx) {
     }
   }
 
+  async function entryExists(sessionID) {
+    const existing = await ctx.session.instructions.entry.list({ sessionID });
+    return Array.isArray(existing) &&
+      existing.some((entry) => entry.key === NT_ABOUT_ENTRY_KEY);
+  }
+
   async function ensureBootstrap(sessionID, cwd) {
     if (bootstrapDisabled(ctx)) return;
     if (bootstrapped.has(sessionID)) return;
@@ -337,8 +91,20 @@ export async function setup(ctx) {
         const history = await ctx.session.context({ sessionID });
         if (Array.isArray(history) && history.length > 0) return;
 
-        const existing = await ctx.session.instructions.entry.list({ sessionID });
-        if (existing.some((entry) => entry.key === NT_ABOUT_ENTRY_KEY)) return;
+        if (await entryExists(sessionID)) return;
+
+        // The TUI part of this plugin preloads nt about at TUI startup and
+        // writes the entry on session.created — usually before this handler
+        // can act. Wait briefly for that put before spending a subprocess
+        // run; headless deployments pay a one-time graceMs delay instead.
+        const graceMs = Number(ctx.options?.graceMs) > 0
+          ? Number(ctx.options?.graceMs)
+          : GRACE_MS_DEFAULT;
+        const deadline = Date.now() + graceMs;
+        while (Date.now() < deadline) {
+          await sleep(Math.min(GRACE_POLL_MS, Math.max(1, deadline - Date.now())));
+          if (await entryExists(sessionID)) return;
+        }
 
         const rawTerms = termsOption(ctx.options);
         const args = [
@@ -364,13 +130,17 @@ export async function setup(ctx) {
           } seconds (NTABOUT_TIMEOUT).`
           : "";
 
-        const value = bootstrappedOutput({
-          success,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          exitCode,
-          detail,
-        });
+        const phrase = magicPhraseFrom(ctx.options, process.env);
+        const value = withMagicPhrase(
+          bootstrappedOutput({
+            success,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exitCode,
+            detail,
+          }),
+          phrase,
+        );
 
         if (value) {
           await ctx.session.instructions.entry.put({
@@ -380,16 +150,15 @@ export async function setup(ctx) {
           });
         }
 
-        await postBootstrapNotice(
-          sessionID,
-          success
-            ? summarizeNotebook(result.stdout)
-            : summarizeNotebookFailure({
-              exitCode,
-              stderr: result.stderr,
-              detail,
-            }),
-        );
+        const line = `${success
+          ? summarizeNotebook(result.stdout)
+          : summarizeNotebookFailure({
+            exitCode,
+            stderr: result.stderr,
+            detail,
+          })}${magicSummaryTag(phrase)}`;
+
+        await postBootstrapNotice(sessionID, line);
       } catch (error) {
         console.error(`[nt] about bootstrap failed: ${error}`);
       } finally {
@@ -415,10 +184,10 @@ export async function setup(ctx) {
 
     if (event.metadata?.ntRaw === true) return;
     if (ctx.options?.expand === false) return;
-    if (!TERM_PATTERN.test(text)) return;
+    if (!/\[\[[^\]\r\n]+\]\]/u.test(text)) return;
 
     try {
-      const result = await runNtExpand(text, { timeoutMs: EXPAND_TIMEOUT_MS });
+      const result = await runNtExpand(text, { timeoutMs: 10_000 });
       if (result.timedOut) {
         console.error("[nt] expand timed out");
         return;

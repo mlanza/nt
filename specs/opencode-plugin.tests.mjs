@@ -4,9 +4,28 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
-const adapterUrl = new URL("../adapters/opencode/plugin/index.ts", import.meta.url);
-const original = await readFile(adapterUrl, "utf8");
+const pluginDir = new URL("../adapters/opencode/plugin/", import.meta.url);
+const indexUrl = new URL("index.ts", pluginDir);
+const sharedUrl = new URL("shared.ts", pluginDir);
+const logicUrl = new URL("tui-logic.ts", pluginDir);
+
+// Strip types from a plugin module and stage it in dir under name, pinning
+// import.meta.url to the original file (adapter-relative paths resolve as in
+// production) and rewriting relative .ts imports to their staged .mjs.
+async function stage(dir, name, url, { platform } = {}) {
+  let source = await readFile(url, "utf8");
+  source = source
+    .replaceAll("import.meta.url", JSON.stringify(url.href))
+    .replaceAll('"./shared.ts"', '"./shared.mjs"');
+  if (platform) {
+    source = source.replaceAll("process.platform", JSON.stringify(platform));
+  }
+  const file = path.join(dir, name);
+  await writeFile(file, stripTypeScriptTypes(source), "utf8");
+  return file;
+}
 
 function stream(text) {
   return new Response(text).body;
@@ -73,18 +92,15 @@ async function fixture({
   options = {},
   history = [],
   entries = [],
+  listImpl,
   spawn = defaultHandler,
   platform = process.platform,
   config,
 } = {}) {
-  const source = original
-    .replaceAll("import.meta.url", JSON.stringify(adapterUrl.href))
-    .replaceAll("process.platform", JSON.stringify(platform));
-  const mod = await import(
-    `data:text/javascript;base64,${
-      Buffer.from(stripTypeScriptTypes(source)).toString("base64")
-    }`
-  );
+  const dir = await mkdtemp(path.join(tmpdir(), "nt-opencode-"));
+  await stage(dir, "shared.mjs", sharedUrl, { platform });
+  await stage(dir, "index.mjs", indexUrl);
+  const mod = await import(pathToFileURL(path.join(dir, "index.mjs")).href);
 
   const calls = [];
   const hooks = new Map();
@@ -110,6 +126,8 @@ async function fixture({
       },
     },
     options: {
+      // Tiny grace window keeps tests fast; production defaults to 600ms.
+      graceMs: 1,
       ...(terms === undefined ? {} : { terms }),
       ...options,
     },
@@ -121,7 +139,7 @@ async function fixture({
       context: async () => history,
       instructions: {
         entry: {
-          list: async () => entries,
+          list: async () => (listImpl ? listImpl() : entries),
           put: async (input) => {
             puts.push(input);
             entries.push({ key: input.key, value: input.value });
@@ -173,8 +191,10 @@ async function fixture({
   const previousNoBootstrap = process.env.NTABOUT_NO_BOOTSTRAP;
   const previousTimeout = process.env.NTABOUT_TIMEOUT;
   const previousConfig = process.env.NOTE_CONFIG;
+  const previousMagic = process.env.NT_MAGIC_PHRASE;
   delete process.env.NTABOUT_NO_BOOTSTRAP;
   delete process.env.NTABOUT_TIMEOUT;
+  delete process.env.NT_MAGIC_PHRASE;
   if (config === undefined) delete process.env.NOTE_CONFIG;
   else process.env.NOTE_CONFIG = config;
 
@@ -196,6 +216,7 @@ async function fixture({
     entries,
     subscriptions,
     emit,
+    dir,
     async prompt(text, metadata = {}) {
       const event = {
         sessionID: "session-1",
@@ -208,6 +229,7 @@ async function fixture({
     },
     async close() {
       await cleanup();
+      await rm(dir, { recursive: true, force: true });
       if (previousNoBootstrap === undefined) {
         delete process.env.NTABOUT_NO_BOOTSTRAP;
       } else process.env.NTABOUT_NO_BOOTSTRAP = previousNoBootstrap;
@@ -215,6 +237,8 @@ async function fixture({
       else process.env.NTABOUT_TIMEOUT = previousTimeout;
       if (previousConfig === undefined) delete process.env.NOTE_CONFIG;
       else process.env.NOTE_CONFIG = previousConfig;
+      if (previousMagic === undefined) delete process.env.NT_MAGIC_PHRASE;
+      else process.env.NT_MAGIC_PHRASE = previousMagic;
     },
   };
 }
@@ -536,5 +560,273 @@ test("Windows invokes deno with the nt script", async () => {
     assert.ok(bootstrap.argv.includes("about"));
   } finally {
     await f.close();
+  }
+});
+
+test("grace window skips server bootstrap when the TUI part writes the entry", async () => {
+  let tuiWritten = false;
+  const f = await fixture({
+    options: { graceMs: 300 },
+    listImpl: async () =>
+      (tuiWritten ? [{ key: "nt-about", value: "from tui" }] : []),
+  });
+  const timer = setTimeout(() => {
+    tuiWritten = true;
+  }, 50);
+  try {
+    await f.prompt("[[Foo]]");
+    assert.equal(
+      f.calls.filter((call) => call.argv.includes("about")).length,
+      0,
+    );
+    assert.equal(f.puts.length, 0);
+    assert.equal(f.synthetics.length, 0);
+  } finally {
+    clearTimeout(timer);
+    await f.close();
+  }
+});
+
+test("magic phrase reaches the entry value and the notice", async () => {
+  const f = await fixture({ options: { magicPhrase: "PINEAPPLE-TEST-7c3f" } });
+  try {
+    await f.prompt("[[Foo]]");
+    assert.equal(f.puts.length, 1);
+    assert.match(
+      f.puts[0].value,
+      /^\[nt test magic phrase\] PINEAPPLE-TEST-7c3f\n\n✅ Notebook context\n\n$/,
+    );
+    assert.match(f.synthetics[0].text, / \[magic: PINEAPPLE-TEST-7c3f\]$/);
+  } finally {
+    await f.close();
+  }
+});
+
+// TUI-part logic (tui-logic.ts): staged the same way, driven with an
+// injected run so no subprocess or Bun global is needed.
+
+async function logicFixture(platform = process.platform) {
+  const dir = await mkdtemp(path.join(tmpdir(), "nt-opencode-logic-"));
+  await stage(dir, "shared.mjs", sharedUrl, { platform });
+  await stage(dir, "tui-logic.mjs", logicUrl);
+  const mod = await import(pathToFileURL(path.join(dir, "tui-logic.mjs")).href);
+  return { dir, mod };
+}
+
+test("tui startup bootstrap summarizes pages and builds the entry value", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const seen = [];
+    const state = await mod.runStartupBootstrap(
+      {},
+      {},
+      async (args, options) => {
+        seen.push({ args, options });
+        return {
+          code: 0,
+          stdout: "# You\nrules\n# Director\nwants\n",
+          stderr: "",
+        };
+      },
+    );
+    assert.deepEqual(seen[0].args, ["--seeded", "wide", "--rcfiles"]);
+    assert.equal(state.success, true);
+    assert.equal(state.phrase, undefined);
+    assert.match(
+      state.line,
+      /^nt: preloaded 2 notebook pages — You, Director \(\d+ B\)\.$/,
+    );
+    assert.match(state.value, /^✅ # You\nrules\n# Director\nwants\n\n$/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tui startup bootstrap folds the magic phrase into value and line", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const state = await mod.runStartupBootstrap(
+      { magicPhrase: "PINEAPPLE-TEST-7c3f" },
+      {},
+      async () => ({ code: 0, stdout: "# You\nrules\n", stderr: "" }),
+    );
+    assert.match(
+      state.value,
+      /^\[nt test magic phrase\] PINEAPPLE-TEST-7c3f\n\n✅ # You\nrules\n\n$/,
+    );
+    assert.match(state.line, / \[magic: PINEAPPLE-TEST-7c3f\]$/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tui startup bootstrap reports failure and timeout details", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const failed = await mod.runStartupBootstrap(
+      {},
+      {},
+      async () => ({ code: 1, stdout: "", stderr: "boom" }),
+    );
+    assert.equal(failed.success, false);
+    assert.equal(
+      failed.line,
+      "nt: notebook context unavailable — exit code 1: boom",
+    );
+    assert.match(failed.value, /^❌ • exit code 1\n\nboom\n\n$/);
+
+    const timedOut = await mod.runStartupBootstrap(
+      {},
+      {},
+      async () => ({ code: null, stdout: "", stderr: "", timedOut: true }),
+    );
+    assert.equal(timedOut.success, false);
+    assert.equal(timedOut.exitCode, 124);
+    assert.match(
+      timedOut.line,
+      /^nt: notebook context unavailable — nt about timed out after 10 seconds/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tui bootstrap respects terms option and disabled switches", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    assert.deepEqual(mod.bootstrapArgs({}), ["--seeded", "wide", "--rcfiles"]);
+    assert.deepEqual(mod.bootstrapArgs({ terms: '["A"]' }), [
+      "--seeded",
+      "wide",
+      "--terms",
+      '["A"]',
+      "--rcfiles",
+    ]);
+
+    assert.equal(mod.tuiBootstrapDisabled({ bootstrap: false }), true);
+    assert.equal(mod.tuiBootstrapDisabled({ ntabout: false }), true);
+    assert.equal(
+      mod.tuiBootstrapDisabled({}, { NTABOUT_NO_BOOTSTRAP: "1" }),
+      true,
+    );
+    assert.equal(
+      mod.tuiBootstrapDisabled({}, {}, ["opencode", "tui.js", "--no-ntabout"]),
+      true,
+    );
+    assert.equal(mod.tuiBootstrapDisabled({}, {}, ["opencode", "tui.js"]), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tui session matching filters child and foreign-directory sessions", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const directory = "/Users/me/project";
+    assert.equal(
+      mod.sessionMatches({ sessionID: "s", parentID: "p" }, directory),
+      false,
+    );
+    assert.equal(
+      mod.sessionMatches(
+        { sessionID: "s", location: { directory: "/elsewhere" } },
+        directory,
+      ),
+      false,
+    );
+    assert.equal(mod.sessionMatches({}, directory), false);
+    assert.equal(
+      mod.sessionMatches(
+        { sessionID: "s", location: { directory } },
+        directory,
+      ),
+      true,
+    );
+    assert.equal(
+      mod.sessionMatches({ sessionID: "s" }, directory),
+      true,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tui attach puts the entry and a resume:false synthetic notice", async () => {
+  const { dir, mod } = await logicFixture();
+  try {
+    const puts = [];
+    const synthetics = [];
+    const client = {
+      session: {
+        instructions: {
+          entry: {
+            list: async () => ({ data: [] }),
+            put: async (input) => {
+              puts.push(input);
+              return { data: undefined };
+            },
+          },
+        },
+        synthetic: async (input) => {
+          synthetics.push(input);
+        },
+      },
+    };
+
+    const state = { value: "notebook output", line: "nt: preloaded 1 page" };
+    const result = await mod.attachToSession(client, "ses_1", state);
+    assert.deepEqual(result, { attached: true });
+    assert.equal(puts.length, 1);
+    assert.equal(puts[0].sessionID, "ses_1");
+    assert.equal(puts[0].key, "nt-about");
+    assert.equal(puts[0].value, "notebook output");
+    assert.deepEqual(synthetics, [
+      {
+        sessionID: "ses_1",
+        text: "nt: preloaded 1 page",
+        description: "nt: preloaded 1 page",
+        resume: false,
+      },
+    ]);
+
+    // An entry the server part already wrote means no duplicate notice.
+    const existing = {
+      session: {
+        instructions: {
+          entry: {
+            list: async () =>
+              ({ data: [{ key: "nt-about", value: "already" }] }),
+          },
+        },
+      },
+    };
+    assert.deepEqual(
+      await mod.attachToSession(existing, "ses_1", state),
+      { attached: false, reason: "exists" },
+    );
+
+    assert.deepEqual(
+      await mod.attachToSession(client, "ses_1", { value: "" }),
+      { attached: false, reason: "no-value" },
+    );
+
+    const failing = {
+      session: {
+        instructions: {
+          entry: {
+            list: async () => ({ data: [] }),
+            put: async () => {
+              throw new Error("nope");
+            },
+          },
+        },
+      },
+    };
+    const failed = await mod.attachToSession(failing, "ses_1", state);
+    assert.equal(failed.attached, false);
+    assert.equal(failed.reason, "error");
+    assert.equal(failed.error, "nope");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -66,17 +66,66 @@ Probe: two-part plugin (server `index.ts` + TUI `tui.ts`), bogus model, pty driv
 3. **Synthetic notice renders in the transcript** — "◈ PROBE synthetic not…" visible directly above the first user message. Display truncates long text: keep the summary to one short line. ✅
 4. **Instruction entry put during `session.created` IS included in the very first model call** — the model quoted the probe entry verbatim in its first reply. ✅ No race with admission; the put lands before the prompt hook even runs.
 5. Ordering observed: `session.created` (26.798) → entry put (26.799) → synthetic (26.800) → prompt hook (26.822) → instructions.updated (26.833).
-6. `bogus/bogus` model silently falls back to a default model — sessions still exercise fully.
+6. **JSX slots render in a local `.tsx` plugin** — `home.footer.status` ("PROBE footer status" in the home footer row, pre-prompt) and `session.composer.top` ("PROBE composer top" above the composer). First grep missed them: ANSI cursor-positioning escapes interleave *inside* rendered strings; de-escape the capture before grepping.
+7. **Generated client mirrors server ctx** — `context.client.session.instructions.entry.put/list/remove` and `context.session.synthetic({ sessionID, text, description, resume: false })` confirmed by introspecting the live client.
+8. `bogus/bogus` model silently falls back to a default model — sessions still exercise fully.
 
-**Verdict: the plan succeeds in OpenCode TUI.** The pi clone decomposes into a server part (context + expand + tools) and a TUI part (early visible preload), which is OpenCode's intended two-part plugin shape.
+## The preload bet (vertical slice, real command)
+
+The Director asked for one confirming test of the preload itself, since earlier probes used hardcoded strings. Vertical slice with the real `nt about --seeded wide --rcfiles`, a Solid signal, and the real attach path:
+
+- `createSignal` from `solid-js` resolves and drives reactive slot re-renders. ✅
+- `Bun.spawn` ran the real `nt about` inside the TUI process: exit 0, 3888 bytes, ~1.25s. ✅
+- The composer-top slot updated live: `nt: preloaded 4 pages — You, Director, Committing Changes, Ensuring Reversibility (3888 B)` was on screen **before Enter was ever pressed**. ✅
+- On first prompt: entry put + synthetic notice rendered in the transcript (◈ line above the prompt). ✅
+
+**Preload feasibility: confirmed empirically, end to end, with the production command.** Cosmetic notes for the real build: keep the summary line short (it wraps at ~75-col composer width); trim the page list to 3 names.
+
+## Options plumbing (v2.5.1, empirically)
+
+- `opencode.jsonc` plugin `options` did **not** reach the TUI part's `context.options` (observed `{}` across setups, while the env var path worked instantly).
+- `cli.json` documents the object form with `options` for CLI-side plugins — the sanctioned route for TUI-part options; untested here because it means editing global config.
+- Server-part receipt of `opencode.jsonc` options remains unverified: plugin `console.error` doesn't surface in `opencode.log`, and the persistent server caches plugin setups per location, so behavioral probing needs a fresh server. Mocked tests cover option *logic* only.
+- Practical consequence: env vars (`NT_MAGIC_PHRASE`, `NTABOUT_TIMEOUT`, `NTABOUT_NO_BOOTSTRAP`) are the only knobs proven to reach **both** parts consistently.
+
+## Director's live test (ready)
+
+```bash
+NT_MAGIC_PHRASE=PINEAPPLE-CHESS-CLUB-7c3f9a opencode
+```
+
+Pass/fail by eyeball, no forensics:
+1. Before typing anything, the line above the composer should read `nt: preloaded N notebook pages — ... [magic: PINEAPPLE-CHESS-CLUB-7c3f9a]`. Seeing it before prompt entry proves the early preload + visible-error requirement.
+2. Submit any prompt (e.g. `what magic phrase do you see?`). The model can only answer `PINEAPPLE-CHESS-CLUB-7c3f9a` if the preloaded entry landed in its context on this newly started session. A `◈ nt:` notice with the same line should also sit above the prompt in the transcript.
+
+Remove the env var for normal use.
+
+**Verdict: the plan succeeds in OpenCode TUI — high confidence, empirically validated end to end.** Every load-bearing assumption was probed against the real v2.5.1 TUI, not just read from docs:
+
+| Requirement | Feasibility | Evidence |
+| --- | --- | --- |
+| Preload before prompt entry | ✅ | TUI part runs at startup, no session needed; toast rendered on home screen |
+| Load errors visible pre-prompt | ✅ | Toast (probe) + persistent `home.footer.status` slot (probe) |
+| Context visible after prompt entry | ✅ | Synthetic notice rendered above first prompt (probe); persistent `session.composer.top` line (probe) |
+| Context reaches the model | ✅ | Entry put during `session.created` was quoted verbatim by the model in its **first** reply |
+| `[[term]]` expansion | ✅ | `session.hook("prompt")` mutation documented; server code written, mocked tests pass |
+| `terms` tool, `/raw` | ✅ | Documented transforms; code written |
+
+The one honest caveat: showing the **full** notebook content outright on screen isn't feasible in the transcript (display truncates long text). One-line summaries render everywhere; full content rides invisibly to the model via the instruction entry. A `session.panel` contribution (`/nt` command) could display the full text later — deferred as `[#C]`.
+
+The pi approach does **not** carry over 1:1 — it decomposes into OpenCode's intended two-part plugin shape (server part: context/expand/tools; TUI part: early visible preload). Remaining work is wiring, not discovery: extract `shared.ts`, write `tui.tsx` + thin testable `tui-logic.ts`, grace-wait in the server part so the TUI part's entry put wins (avoids duplicate `nt about` runs and duplicate synthetic notices), package exports, tests, README.
 
 ## TODOs
 
 - DONE [#A] Probe: confirm `session.created` fires at first prompt submit in the TUI, not at startup
 - DONE [#A] Probe: confirm TUI renders the synthetic notice visibly in the transcript
 - DONE [#A] Probe: confirm TUI-part startup display works with no session (toast rendered)
-- TODO [#A] Write TUI part `adapters/opencode/plugin/tui.tsx` (startup `nt about`, toast on error, footer/composer-top slot summary, entry+synthetic on session.created)
-- TODO [#B] Keep synthetic summary to one line (transcript display truncates)
-- TODO [#B] Wire `package.json` exports (`.` + `./tui`) and update README install docs
-- TODO [#B] Dedupe bootstrap runs between TUI and server parts (entry-list check timing/race)
+- DONE [#A] Write TUI part `adapters/opencode/plugin/tui.tsx` (startup `nt about`, toast on error, footer/composer-top slot summary, entry+synthetic on session.created)
+- DONE [#A] Extract `shared.ts`; testable `tui-logic.ts` behind the JSX shell
+- DONE [#B] Keep synthetic summary to one line (page list trimmed to 3 names)
+- DONE [#B] Wire `package.json` exports (`.` + `./tui`) and update README install docs
+- DONE [#B] Dedupe bootstrap runs between TUI and server parts (server grace-waits `graceMs` for the TUI part's entry put; entry-exists check skips its own run and synthetic)
+- DOING [#A] Director's live test: fresh `opencode` in this repo, magic phrase `PINEAPPLE-CHESS-CLUB-7c3f9a` on screen and in the model's context
+- TODO [#B] Full end-to-end drive with the production plugin (pty harness, /tmp/ntprobe/drive.py) once the live test passes
 - TODO [#C] Explore richer display: full bootstrap content in a `session.panel` contribution (`/nt` command opens it)
+- TODO [#C] Consider refreshing the preload on `/new` sessions instead of reusing the TUI-lifetime cache

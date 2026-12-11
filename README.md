@@ -186,17 +186,27 @@ this adapter:
 }
 ```
 
-Use an absolute path, or a path relative to the config file. The adapter mirrors
-the Pi extension:
+Use an absolute path, or a path relative to the config file. The package has two
+parts that load together: the server plugin (prompt expansion, `terms` tool,
+`/raw`, and the headless bootstrap fallback) and a TUI plugin that starts with
+the terminal UI itself. The TUI creates no session until the first prompt is
+submitted, so the TUI part preloads `nt about` at startup — its result and any
+load errors are on screen before you type anything — and attaches the context
+when the session appears. The adapter mirrors the Pi extension:
 
-- A new top-level session is preloaded with `nt about --seeded wide --rcfiles`.
-  The result is stored as a passive `nt-about` instruction entry, so it appears
+- The TUI part runs `nt about --seeded wide --rcfiles` at startup and keeps a
+  one-line status above the composer (and in the home footer), for example:
+  `nt: preloaded 4 notebook pages — You, Director, Committing Changes (+1
+  more) (38.2 KB).` On failure the line names the error and a toast shows it
+  immediately — before prompt entry.
+- A new top-level session is preloaded with the startup result. It is stored as
+  a passive `nt-about` instruction entry, so it appears
   as `<context>` on the first model call without queuing a message or asking the
   model to react to it.
 - A one-line synthetic notice is placed above the first prompt, naming the pages
-  that were loaded, for example:
-  `nt: preloaded 4 notebook pages — You, Director, Committing Changes,
-  Ensuring Reversibility (38.2 KB).` It does not start a model turn.
+  that were loaded. It does not start a model turn. (Set `magicPhrase` — see the
+  options table — to verify the pipeline: the phrase then appears on screen and
+  in the model's context, so asking the model to name it is a live test.)
 - Every admitted prompt containing `[[...]]` is rewritten through `nt expand`.
 - The `terms` tool runs `nt about --seeded wide <terms> --rcfiles` against the
   external notebook.
@@ -214,6 +224,8 @@ Plugin options:
 | `bootstrap` | `true` | Set to `false` to skip the `nt about` preload. `NTABOUT_NO_BOOTSTRAP=1` does the same. |
 | `timeout` | `10` | Seconds before bootstrap is aborted. `NTABOUT_TIMEOUT` takes precedence when set. |
 | `expand` | `true` | Set to `false` to disable prompt expansion while keeping bootstrap and `terms`. |
+| `graceMs` | `600` | How long the server part waits for the TUI part's preload before running its own (headless fallback). |
+| `magicPhrase` | none | Test hook: prepend a marked phrase to the preloaded context and show it in the status line, so the pipeline can be verified by asking the model to name it. `NT_MAGIC_PHRASE` does the same. |
 
 The adapter also honors `[cache] location = "dotfile"` from `config.toml` (or
 `NOTE_CONFIG`) by adding `--dotfile` to both bootstrap and `terms` invocations.
