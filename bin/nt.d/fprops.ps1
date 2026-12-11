@@ -26,7 +26,7 @@ foreach ($line in $input) {
     continue
   }
   if ($isProperty) {
-    # A comma inside a wikilink belongs to its name, not the value list.
+    # A comma inside a term belongs to its name, not the value list.
     foreach ($match in [regex]::Matches($value, '\[\[.*?\]\]|[^,]+')) {
       $item = $match.Value.Trim()
       if ($item.StartsWith('[[') -and $item.EndsWith(']]')) {

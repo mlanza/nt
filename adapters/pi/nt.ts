@@ -71,12 +71,12 @@ export function installNtTermsTool(pi: ExtensionAPI) {
     description: "Look up terms from the Director's external notebook (Notes), not the current repository, by running nt about <term1> [<term2> ...]. Returns notebook pages explaining the requested concepts or skills. Output is limited to 2000 lines or 50KB.",
     promptSnippet: "Look up terms and skills from an external notebook",
     promptGuidelines: [
-      "Use terms to explore unfamiliar wikilinks, wikitags, or described headings when they matter to the current task. Request only useful terms not already seen; avoid flooding context.",
+      "Use terms to explore unfamiliar terms, wikitags, or described headings when they matter to the current task. Request only useful terms not already seen; avoid flooding context.",
     ],
     parameters: Type.Object({
       terms: Type.Array(Type.String({ minLength: 1 }), {
         minItems: 1,
-        description: "Notebook term names, without wikilink brackets; keep multiword names as single strings.",
+        description: "Notebook term names, without term brackets; keep multiword names as single strings.",
       }),
     }),
     async execute(_toolCallId, params, signal) {

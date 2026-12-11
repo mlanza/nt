@@ -1,12 +1,12 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Expand wikilinks in a prompt using existing nt helpers.
+  Expand terms in a prompt using existing nt helpers.
 .DESCRIPTION
-  Reads a prompt from an optional positional argument or stdin. When wikilinks
+  Reads a prompt from an optional positional argument or stdin. When terms
   are detected through `nt terms`, it appends an `---` section with the
   context pulled from `nt about --agent`. The section is only added when
-  wikilinks are present.
+  terms are present.
 #>
 param(
   [string]$prompt
@@ -61,7 +61,7 @@ $cleanPrompt = $prompt.TrimEnd("`r", "`n")
 if (-not $cleanPrompt.Trim()) {
   return
 }
-$wikilinks = @($cleanPrompt | nt terms) |
+$terms = @($cleanPrompt | nt terms) |
   ForEach-Object { $_.Trim() } |
   Where-Object { $_ } |
   Select-Object -Unique
@@ -77,17 +77,17 @@ $finalPrompt = [regex]::Replace($cleanPrompt, $pattern, [System.Text.RegularExpr
   $suffix = ']' * $target
   return "$prefix$inner$suffix"
 })
-$aboutArgs = @('about') + $wikilinks + @('--agent')
+$aboutArgs = @('about') + $terms + @('--agent')
 $contextOutput = & nt @aboutArgs
 $contextText = ($contextOutput -join "`n").Trim()
 if ($LASTEXITCODE -ne 0 -or -not $contextText) {
-  $warnings = ($wikilinks | ForEach-Object { "⚠️ [[$_]]" }) -join ', '
-  $contextText = "[Wikilinks not found: $warnings]"
+  $warnings = ($terms | ForEach-Object { "⚠️ [[$_]]" }) -join ', '
+  $contextText = "[Terms not found: $warnings]"
 }
 
 # Handle payload if present
 if ($payload) {
-  if ($wikilinks.Count -gt 0) {
+  if ($terms.Count -gt 0) {
     $promptBlock = "$finalPrompt`n`n---`n$contextText"
   } else {
     $promptBlock = $finalPrompt
@@ -102,7 +102,7 @@ if ($payload) {
   return
 }
 
-if ($wikilinks.Count -eq 0) {
+if ($terms.Count -eq 0) {
   Write-Output $finalPrompt
   return
 }

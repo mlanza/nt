@@ -8,6 +8,8 @@
 
 Your local-first commonplace book 📖 is memory scaffolding, a near perfect spot for accessing and keeping the information and instructions an agent needs to thrive — all in an ubiquitous language of your making.  How better to align with and teach an agent your craft than by sharing your second 🧠 with it.
 
+> **Term** — a page reference (what Logseq calls a page reference; the same idea as a wikilink), used here as shorthand for any name that references a page.
+
 nt keeps that knowledge modular and portable. Each Logseq page becomes a reusable chunk of instruction, a term you can drop into a prompt, and a reminder of how you prefer to work. The tool mediates between you and your agent, transmits that craft without surprises.
 
 I built it to minimize ceremony, to compose, and to mind the Unix philosophy.  That’s why subcommands frequently take the primary operand directly or receive it via stdin.
@@ -88,7 +90,7 @@ nt page Atomic
 
 Those commands make your ubiquitous language — the concepts, rules, workflows, and skills you’re always refining — portable.  Your context travels with you *wherever you are*, whether in Pi, OpenCode, Gemini, or Claude Code.  Conjure it into conversations.
 
-Slip wikilinks into prompts and, once prompt expansion is installed, the Pi adapter expands them automatically.  Try this:
+Slip terms into prompts and, once prompt expansion is installed, the Pi adapter expands them automatically.  Try this:
 
 ```md
 You are [[Coding]] a Sokoban game using [[Atomic]].
@@ -148,7 +150,7 @@ Think of Logseq as the local-first hub where you compose engineered chunks — p
 
 ### Prompt Expansion
 
-Install the feature, and every wikilink you drop into a prompt expands into the pages you engineered, their prerequisites, and the prerequisites of those prerequisites. The result are predictable.
+Install the feature, and every term you drop into a prompt expands into the pages you engineered, their prerequisites, and the prerequisites of those prerequisites. The result is predictable.
 
 #### Pi (π)
 
@@ -159,9 +161,62 @@ pi install ~/.local/share/nt/adapters/pi/nt.js
 ```
 
 Use `/raw <prompt>` to send the prompt unchanged, without nt processing—even
-when it contains wikilinks. Prompts with no `[[...]]` pattern also bypass nt
+when it contains terms. Prompts with no `[[...]]` pattern also bypass nt
 entirely. Escaped and fenced links still pass through nt's existing handling
 unless you use `/raw`.
+
+#### OpenCode
+
+OpenCode V2 loads a local plugin directory from `opencode.json(c)`. Point it at
+this adapter:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "/Users/you/.local/share/nt/adapters/opencode/plugin",
+      "options": {
+        "terms": ["What"],
+        "bootstrap": true,
+        "timeout": 10
+      }
+    }
+  ]
+}
+```
+
+Use an absolute path, or a path relative to the config file. The adapter mirrors
+the Pi extension:
+
+- A new top-level session is preloaded with `nt about --seeded wide --rcfiles`.
+  The result is stored as a passive `nt-about` instruction entry, so it appears
+  as `<context>` on the first model call without queuing a message or asking the
+  model to react to it.
+- A one-line synthetic notice is placed above the first prompt, naming the pages
+  that were loaded, for example:
+  `nt: preloaded 4 notebook pages — You, Director, Committing Changes,
+  Ensuring Reversibility (38.2 KB).` It does not start a model turn.
+- Every admitted prompt containing `[[...]]` is rewritten through `nt expand`.
+- The `terms` tool runs `nt about --seeded wide <terms> --rcfiles` against the
+  external notebook.
+- `/raw <prompt>` re-admits the prompt with an `ntRaw` marker so expansion is
+  skipped.
+
+Continued and resumed sessions are not seeded, and child/subagent sessions are
+never seeded.
+
+Plugin options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `terms` | none | Terms to prepend, as a JSON array or a JSON-encoded string. Forwarded as `--terms`, matching Pi. |
+| `bootstrap` | `true` | Set to `false` to skip the `nt about` preload. `NTABOUT_NO_BOOTSTRAP=1` does the same. |
+| `timeout` | `10` | Seconds before bootstrap is aborted. `NTABOUT_TIMEOUT` takes precedence when set. |
+| `expand` | `true` | Set to `false` to disable prompt expansion while keeping bootstrap and `terms`. |
+
+The adapter also honors `[cache] location = "dotfile"` from `config.toml` (or
+`NOTE_CONFIG`) by adding `--dotfile` to both bootstrap and `terms` invocations.
 
 #### Folder-specific context with `.ntaboutrc`
 
@@ -466,7 +521,7 @@ see-also:: [[Atomic]], [[Architecture]]
 This differs from `prerequisites`, which expand automatically. Prerequisites supply required background; skills and related pages offer context to pull when needed.
 
 The configured `skills` and `see-also` properties are collected the same way;
-**See Also** no longer gathers unrelated wikilinks from elsewhere in the page.
+**See Also** no longer gathers unrelated terms from elsewhere in the page.
 See [Configuring context addendums](#configuring-context-addendums) for titles,
 ordering, and the required `description` property. Use `--omit skills` or
 `--omit see-also` to suppress those menus.
