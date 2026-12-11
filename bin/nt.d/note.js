@@ -18,6 +18,7 @@ const NOTE_CONFIG = orientSlashes(Deno.env.get("NOTE_CONFIG") ?? `${HOME}/.confi
 const LOGSEQ_REPO = Deno.env.get('LOGSEQ_REPO');
 const LOGSEQ_ENDPOINT = Deno.env.get('LOGSEQ_ENDPOINT');
 const LOGSEQ_API_SERVER_TOKEN = Deno.env.get('LOGSEQ_API_SERVER_TOKEN');
+const LOGSEQ_TOKEN = Deno.env.get('LOGSEQ_TOKEN');
 
 class Guidance extends Error {
   constructor(message) {
@@ -38,7 +39,7 @@ function explain(message, cause){
 function tskConfig(path){
   function expandLogseq(logseq){
     const configLogseq = logseq ?? {};
-    const token = LOGSEQ_API_SERVER_TOKEN ?? configLogseq.token ?? null;
+    const token = LOGSEQ_API_SERVER_TOKEN ?? LOGSEQ_TOKEN ?? configLogseq.token ?? null;
     if (!token) {
       throw new Guidance("The Logseq `token` must be set.");
     }
