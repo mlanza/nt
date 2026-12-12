@@ -6,7 +6,7 @@ import test from "node:test";
 const adapterUrl = new URL("../adapters/pi/nt.ts", import.meta.url);
 const original = await readFile(adapterUrl, "utf8");
 
-async function fixture({ terms, config = '', argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" } } = {}) {
+async function fixture({ terms, config = '', argv = [], platform = process.platform, result = { code: 0, stdout: "expanded" }, entries = [] } = {}) {
   const source = original
     .replace('import { Box, Text } from "@earendil-works/pi-tui";', "class Box {} class Text {}")
     .replace(/import \{ truncateHead, type ExtensionAPI \} from .*?;/, "const truncateHead = (content) => ({ content, truncated: false });")
@@ -22,8 +22,11 @@ async function fixture({ terms, config = '', argv = [], platform = process.platf
   const handlers = new Map();
   const executions = [];
   const messages = [];
+  const sendOptions = [];
   const renderers = new Map();
   const tools = new Map();
+  const sessionEntries = new Map([["session-1", entries]]);
+  let activeSessionId = "session-1";
   const api = {
     registerFlag: (name, options) => flags.set(name, options),
     getFlag: (name) => name === "terms" ? terms : undefined,
@@ -34,12 +37,30 @@ async function fixture({ terms, config = '', argv = [], platform = process.platf
       executions.push({ command, args, options });
       return result;
     },
-    sendMessage: (message) => messages.push(message),
+    sendMessage: (message, options) => {
+      messages.push(message);
+      sendOptions.push(options);
+      sessionEntries.get(activeSessionId).push({
+        type: "custom_message",
+        customType: message.customType,
+        content: message.content,
+        display: message.display,
+        details: message.details,
+      });
+    },
   };
   installBootstrap(api);
   installTerms(api);
-  return { flags, executions, messages, renderers, tools,
-    start: (reason = "startup") => handlers.get("session_start")?.({ reason }, { cwd: process.cwd() }) };
+  const context = (sessionId) => {
+    activeSessionId = sessionId;
+    if (!sessionEntries.has(sessionId)) sessionEntries.set(sessionId, []);
+    return { cwd: process.cwd(), sessionManager: { getSessionId: () => sessionId, getBranch: () => sessionEntries.get(sessionId) } };
+  };
+  return { flags, executions, messages, sendOptions, renderers, tools,
+    start: (reason = "startup", sessionId = "session-1") => handlers.get("session_start")?.({ reason }, context(sessionId)),
+    beforeStart: (sessionId = "session-1") => handlers.get("before_agent_start")?.({}, context(sessionId)),
+    lookup: (terms, sessionId = "session-1") => tools.get("terms").execute("tool-1", { terms }, undefined, undefined, context(sessionId)),
+  };
 }
 
 test("Pi requests wide seeded about with rcfiles", async () => {
@@ -57,6 +78,30 @@ test("Pi requests wide seeded about with rcfiles", async () => {
     assert.equal(f.messages.length, 1);
     assert.equal(f.flags.has("folders"), false);
   }
+});
+
+test("terms reuses identical bootstrap content without repeating the page", async () => {
+  const f = await fixture({ result: { code: 0, stdout: "You\n\n# You\nExisting instructions", stderr: "" } });
+  await f.start();
+  const result = await f.lookup(["You"]);
+  assert.equal(result.details.reusedBootstrap, true);
+  assert.match(result.content[0].text, /Already in startup context: You/);
+  assert.doesNotMatch(result.content[0].text, /Existing instructions/);
+  assert.equal(f.messages.length, 1);
+});
+
+test("terms does not reuse different content, errors, or another session's preload", async () => {
+  for (const existing of ["✅ Different content", "❌ You"]) {
+    const f = await fixture({ entries: [{ type: "custom_message", customType: "nt-about-bootstrap", content: existing, display: true }], result: { code: 0, stdout: "You", stderr: "" } });
+    assert.notEqual((await f.lookup(["You"])).details.reusedBootstrap, true);
+  }
+  const f = await fixture();
+  await f.start();
+  assert.notEqual((await f.lookup(["You"], "session-2")).details.reusedBootstrap, true);
+  const failed = await fixture({ entries: [{ type: "custom_message", customType: "nt-about-bootstrap", content: "❌ • exit code 1\n\nfailure", display: true }], result: { code: 1, stdout: "", stderr: "failure" } });
+  const error = await failed.lookup(["You"]);
+  assert.equal(error.isError, true);
+  assert.notEqual(error.details.reusedBootstrap, true);
 });
 
 test("terms tool also requests rcfiles", async () => {
@@ -105,6 +150,7 @@ test("skip flags preserve renderer but never run about", async () => {
   for (const flag of ["-c", "--continue", "--continue=true", "--no-ntabout"]) {
     const f = await fixture({ argv: [flag] });
     await f.start();
+    await f.beforeStart();
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     assert.deepEqual(f.executions, []);
     assert.deepEqual(f.messages, []);
@@ -126,9 +172,66 @@ test("dotfile location adds the opt-in flag to bootstrap and terms", async () =>
 
 test("reload/resume skip bootstrap; new sessions run it", async () => {
   const f = await fixture();
-  await f.start("reload");
-  await f.start("resume");
+  await f.start("reload", "session-1");
+  await f.start("resume", "session-1");
   assert.deepEqual(f.executions, []);
-  await f.start("new");
+  await f.start("new", "session-2");
   assert.equal(f.executions.length, 1);
+});
+
+test("session_start only bootstraps once per session", async () => {
+  const f = await fixture();
+  await f.start("startup", "session-1");
+  await f.start("new", "session-1");
+  assert.equal(f.executions.length, 1);
+  assert.equal(f.messages.length, 1);
+});
+
+test("new sessions get their own preload after an earlier bootstrap", async () => {
+  const f = await fixture();
+  await f.start("startup", "session-1");
+  await f.start("new", "session-2");
+  await f.beforeStart("session-2");
+  assert.equal(f.executions.length, 2);
+  assert.equal(f.messages.length, 2);
+});
+
+test("first model request waits for bootstrap even when launcher submits first", async () => {
+  for (const launchFirst of [true, false]) {
+    let finish;
+    const result = new Promise((resolve) => { finish = resolve; });
+    const f = await fixture({ result });
+    const first = launchFirst ? f.beforeStart() : f.start();
+    const second = launchFirst ? f.start() : f.beforeStart();
+    let ready = false;
+    const request = Promise.resolve(launchFirst ? first : second).then(() => { ready = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ready, false);
+    assert.equal(f.executions.length, 1);
+    assert.equal(f.messages.length, 0);
+    finish({ code: 0, stdout: "You preload", stderr: "" });
+    await Promise.all([first, second, request]);
+    assert.equal(ready, true);
+    assert.equal(f.messages.length, 1);
+    assert.deepEqual(f.sendOptions, [{ triggerTurn: false }]);
+    await f.beforeStart();
+    assert.equal(f.executions.length, 1);
+  }
+});
+
+test("first model request does not bootstrap resumed, reloaded, or forked sessions", async () => {
+  for (const reason of ["resume", "reload", "fork"]) {
+    const f = await fixture();
+    await f.start(reason);
+    await f.beforeStart();
+    assert.equal(f.executions.length, 0);
+    assert.equal(f.messages.length, 0);
+  }
+});
+
+test("existing nt-about custom message blocks a second bootstrap", async () => {
+  const f = await fixture({ entries: [{ type: "custom_message", customType: "nt-about-bootstrap", content: "already", display: true }] });
+  await f.start("startup", "session-1");
+  assert.equal(f.executions.length, 0);
+  assert.equal(f.messages.length, 0);
 });

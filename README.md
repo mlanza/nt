@@ -290,6 +290,8 @@ pi --terms '["What","Not"]'
 
 CLI terms come first; duplicates are removed, keeping the first occurrence.  Existing `--no-ntabout` and `--continue` behavior still applies.
 
+The Pi adapter waits for this preload before the first model request, including when a subagent launcher submits a task during startup. It does not trigger an additional turn. See the [adapter's startup-ordering notes](adapters/pi/nt.md).
+
 #### Term inclusion in PowerShell
 
 `bin/nt.d/about.ps1` owns all term sourcing and expansion:

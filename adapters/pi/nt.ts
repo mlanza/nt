@@ -1,4 +1,5 @@
 import { truncateHead, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
 import { Box, Text } from "@earendil-works/pi-tui";
 import * as path from "path";
@@ -79,7 +80,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
         description: "Notebook term names, without term brackets; keep multiword names as single strings.",
       }),
     }),
-    async execute(_toolCallId, params, signal) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
       const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "--rcfiles"], signal);
@@ -89,6 +90,21 @@ export function installNtTermsTool(pi: ExtensionAPI) {
         stderr: result.stderr,
         exitCode: result.code,
       });
+      // A model may verify a page even when startup already supplied it.
+      // Reuse only identical content on the active branch; changed or different
+      // notebook output must remain visible and available to the model.
+      const reusedBootstrap = result.code === 0 && ctx?.sessionManager.getBranch().some((entry) =>
+        entry.type === "custom_message" && entry.customType === NTABOUT_MESSAGE_TYPE &&
+        typeof entry.content === "string" &&
+        trimOuterBlankLines(entry.content) === trimOuterBlankLines(message)
+      );
+      if (reusedBootstrap) {
+        return {
+          content: [{ type: "text" as const, text: `Already in startup context: ${terms.join(", ")}. The identical notebook content is present in the earlier nt-about-bootstrap message.` }],
+          details: { terms, exitCode: result.code, reusedBootstrap: true },
+          isError: false,
+        };
+      }
       const output = truncateHead(message);
       const text = withFinalBlankLine(output.content + (output.truncated
         ? "\n\n[Notebook output truncated at 2000 lines or 50KB. Request fewer terms to narrow the lookup.]"
@@ -104,6 +120,9 @@ export function installNtTermsTool(pi: ExtensionAPI) {
       return new Text("", 0, 0);
     },
     renderResult(result, options, theme, context) {
+      if (result.details?.reusedBootstrap) {
+        return new Text(theme.fg("dim", `[nt] Already in startup context: ${result.details.terms.join(", ")}`), 0, 0);
+      }
       const content = result.content.filter((part) => part.type === "text")
         .map((part) => part.text).join("\n");
       return new Text(buildNtAboutMessageText(
@@ -291,9 +310,18 @@ async function runNtAbout(
 
 async function startupBootstrap(
   pi: ExtensionAPI,
-  ctx: { cwd?: string },
+  ctx: ExtensionContext,
   eventReason: string,
 ) {
+  const hasExistingBootstrap = () => {
+    const entries = ctx.sessionManager.getBranch();
+    return Array.isArray(entries) && entries.some((entry) =>
+      entry?.type === "custom_message" && entry?.customType === NTABOUT_MESSAGE_TYPE
+    );
+  };
+
+  if (hasExistingBootstrap()) return;
+
   const continuedLaunch = launchedWithContinueFlag();
   const shouldRunBootstrap = eventReason === "new" ||
     (eventReason === "startup" && !continuedLaunch);
@@ -343,6 +371,7 @@ async function startupBootstrap(
   }
 
   if (success && !stdoutContent.trim() && !stderrContent.trim()) return;
+  if (hasExistingBootstrap()) return;
 
   const message = buildBootstrapMessage({
     success,
@@ -352,14 +381,30 @@ async function startupBootstrap(
     detail,
   });
 
-  await pi.sendMessage({
+  // During startup-prompt's run preparation, append before the first request
+  // rather than steering a second turn after the agent has already answered.
+  pi.sendMessage({
     customType: NTABOUT_MESSAGE_TYPE,
     content: withFinalBlankLine(message),
     display: true,
-  });
+  }, { triggerTurn: false });
 }
 
 export function installNtAboutBootstrap(pi: ExtensionAPI) {
+  const bootstrapWork = new Map<string, Promise<void>>();
+  let sessionReason = "startup";
+
+  function ensureBootstrap(ctx: ExtensionContext) {
+    if (sessionReason !== "startup" && sessionReason !== "new") return;
+    const key = ctx.sessionManager.getSessionId();
+    let work = bootstrapWork.get(key);
+    if (!work) {
+      work = startupBootstrap(pi, ctx, sessionReason);
+      bootstrapWork.set(key, work);
+    }
+    return work;
+  }
+
   pi.registerFlag("terms", {
     description: "JSON array of terms to prepend to .ntaboutrc bootstrap terms",
     type: "string",
@@ -392,7 +437,18 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
 
   if (launchedWithNoNtAboutFlag() || launchedWithContinueFlag()) return;
 
-  pi.on("session_start", async (event: any, ctx: any) => {
-    await startupBootstrap(pi, ctx, event.reason);
+  pi.on("session_start", async (event, ctx) => {
+    sessionReason = event.reason;
+    await ensureBootstrap(ctx);
+  });
+
+  // CLI startup-prompt extensions can submit before this session_start handler.
+  // Both paths share the same work, and the first model request waits for it.
+  pi.on("before_agent_start", async (_event, ctx) => {
+    await ensureBootstrap(ctx);
+  });
+
+  pi.on("session_shutdown", () => {
+    bootstrapWork.clear();
   });
 }
