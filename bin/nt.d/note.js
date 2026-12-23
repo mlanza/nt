@@ -5,6 +5,7 @@ import * as toml from "jsr:@std/toml";
 import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
+import { selectRecipe } from "./libs/page-recipe.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -685,6 +686,11 @@ function page(options){
   }
 }
 
+function recipe(options) {
+  return given => given ? tskGetPage(given, { format: 'md' })
+    .map(content => selectRecipe(content ?? '', options)) : Task.of(null);
+}
+
 function ident(){
   return function(given){
     return given ? tskIdentify(given).
@@ -1205,6 +1211,17 @@ program
   .example(`Find mention of "components" on a page`, `nt page Atomic | grep -C 3 components`)
   .example(`Show journal page for select date, no heading`, `nt p --heading=0 2025-12-03`)
   .action(pipeable(page));
+
+program
+  .command('recipe')
+  .description(`Return recipe TODOs or their rationale from a template page ${PIPEABLE}\n\nA template page has a Recipe section with a flat list of TODOs: one top-level TODO per step, with no nested subtasks. Steps are broad waypoints; decompose them in the working copy as they reach the front of the queue. Put supporting guidance in the Rationale section, with one heading per TODO. Each heading must match the TODO text exactly (without TODO), in the same order. Every invocation validates the complete pair; mismatches throw an error. Copy the recipe to use it; leave the template's source TODOs untouched.`)
+  .arguments(demand('name'))
+  .option('--rationale', 'Return the full Rationale section, or rationale for the selected step')
+  .option('--step <number:integer>', 'Select one recipe TODO by its one-based position')
+  .example('Extract a workflow recipe', 'nt recipe "Templates/Coding Workflow"')
+  .example('Read the whole rationale', 'nt recipe "Templates/Coding Workflow" --rationale')
+  .example('Read guidance for one step', 'nt recipe "Templates/Coding Workflow" --step 3 --rationale')
+  .action(pipeable(recipe));
 
 program
   .command('post')
