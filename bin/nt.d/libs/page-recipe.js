@@ -21,7 +21,12 @@ function headings(content) {
 function section(content, title, exact = false) {
   const { lines, found } = headings(content);
   const matches = found.filter(h => exact ? h.title === title : h.title.toLowerCase() === title.toLowerCase());
-  if (matches.length !== 1) throw new Error(matches.length ? `Duplicate rationale heading: ${title}` : `Missing rationale heading: ${title}`);
+  if (matches.length !== 1) {
+    if (!matches.length && !exact && title.toLowerCase() === 'rationale') {
+      throw new Error('Missing rationale heading: Rationale. This template page omits the Rationale section; add one matching heading per Recipe TODO, in the same order.');
+    }
+    throw new Error(matches.length ? `Duplicate rationale heading: ${title}` : `Missing rationale heading: ${title}`);
+  }
   const start = matches[0];
   const end = found.find(h => h.index > start.index && h.level <= start.level)?.index ?? lines.length;
   const body = lines.slice(start.index + 1, end);
@@ -48,15 +53,34 @@ function validateHarmony(content, todos) {
   if (actual.some((title, i) => title !== titles[i])) throw new Error('Recipe and rationale headings must appear in the same order.');
 }
 
-export function selectRecipe(content, { step, rationale = false } = {}) {
+function extractOverview(content) {
+  const { lines, found } = headings(content);
+  const start = found.find(h => h.title.toLowerCase() === 'recipe').index;
+  const preamble = lines.slice(0, start);
+  while (preamble.length && (!preamble[0].trim() || /^[\w-]+::/.test(preamble[0]))) preamble.shift();
+  return preamble.join('\n').trim();
+}
+
+export function selectRecipe(content, options = {}) {
+  if (options.tasks === false && !options.overview && !options.rationale) {
+    throw new Error('--no-tasks requires --overview or --rationale.');
+  }
   const todos = extractRecipe(content);
   validateHarmony(content, todos);
-  if (step === undefined) return rationale ? section(content, 'Rationale').split('\n').filter((line, i, lines) => lines.length > 1 || line !== '') : todos;
-  if (!Number.isInteger(step) || step < 1 || step > todos.length) throw new Error(`Invalid recipe step ${step}; expected 1-${todos.length}.`);
-  const todo = todos[step - 1];
-  if (!rationale) return [todo];
-  const body = section(section(content, 'Rationale'), todo.replace(/^- TODO\s*/, ''), true);
-  return body ? [todo, '', ...body.split('\n')] : [todo];
+  const selected = selectValidatedRecipe(content, todos, options);
+  const overview = options.overview ? extractOverview(content) : '';
+  return overview ? [...overview.split('\n'), ...(selected.length ? ['', ...selected] : [])] : selected;
+}
+
+function selectValidatedRecipe(content, todos, { step, rationale = false, tasks = true }) {
+  if (step !== undefined && (!Number.isInteger(step) || step < 1 || step > todos.length)) {
+    throw new Error(`Invalid recipe step ${step}; expected 1-${todos.length}.`);
+  }
+  const selected = tasks ? (step === undefined ? todos : [todos[step - 1]]) : [];
+  if (!rationale) return selected;
+  const full = section(content, 'Rationale');
+  const body = step === undefined ? full : section(full, todos[step - 1].replace(/^- TODO\s*/, ''), true);
+  return body ? [...selected, ...(selected.length ? [''] : []), ...body.split('\n')] : selected;
 }
 
 export function extractRecipe(content) {

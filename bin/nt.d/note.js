@@ -1216,10 +1216,13 @@ program
   .command('recipe')
   .description(`Return recipe TODOs or their rationale from a template page ${PIPEABLE}\n\nA template page has a Recipe section with a flat list of TODOs: one top-level TODO per step, with no nested subtasks. Steps are broad waypoints; decompose them in the working copy as they reach the front of the queue. Put supporting guidance in the Rationale section, with one heading per TODO. Each heading must match the TODO text exactly (without TODO), in the same order. Every invocation validates the complete pair; mismatches throw an error. Copy the recipe to use it; leave the template's source TODOs untouched.`)
   .arguments(demand('name'))
-  .option('--rationale', 'Return the full Rationale section, or rationale for the selected step')
+  .option('--overview', 'Prepend the preamble above Recipe, excluding page properties; works with --step and --rationale')
+  .option('--rationale', 'Append the full Rationale section, or rationale for the selected step')
+  .option('--no-tasks', 'Suppress TODOs; requires --overview or --rationale')
   .option('--step <number:integer>', 'Select one recipe TODO by its one-based position')
   .example('Extract a workflow recipe', 'nt recipe "Templates/Coding Workflow"')
-  .example('Read the whole rationale', 'nt recipe "Templates/Coding Workflow" --rationale')
+  .example('Read the overview and recipe', 'nt recipe "Templates/Coding Workflow" --overview')
+  .example('Read the whole rationale without tasks', 'nt recipe "Templates/Coding Workflow" --rationale --no-tasks')
   .example('Read guidance for one step', 'nt recipe "Templates/Coding Workflow" --step 3 --rationale')
   .action(pipeable(recipe));
 

@@ -12,6 +12,17 @@ function fails(options, pattern, content = sample) {
   }
   throw new Error('Expected failure');
 }
+Deno.test('overview precedes the complete recipe without page properties', () => {
+  selected({ overview: true }, ['- Introduction', '', '- TODO First', '- TODO Second'], 'tags:: Template\ndescription:: Example\n\n- Introduction\n' + sample);
+});
+Deno.test('overview combines with selected step and rationale', () => {
+  selected({ overview: true, step: 2, rationale: true }, ['- Introduction', '', '- TODO Second', '', '- Second guidance'], '- Introduction\n' + sample);
+  selected({ overview: true, step: 1 }, ['- Introduction', '', '- TODO First'], '- Introduction\n' + sample);
+});
+Deno.test('overview combines with whole rationale and handles no preamble', () => {
+  selected({ overview: true }, ['- TODO First', '- TODO Second']);
+  selected({ overview: true, rationale: true }, ['- Introduction', '', '- TODO First', '- TODO Second', '', '- ### First', '  - First guidance', '- ### Second', '  - Second guidance'], '- Introduction\n' + sample);
+});
 Deno.test('every mode validates the entire pair', () => {
   const broken = sample.replace('### Second', '### Wrong');
   for (const options of [{}, { rationale: true }, { step: 1 }, { step: 1, rationale: true }]) {
@@ -32,9 +43,24 @@ Deno.test('deeper rationale headings are supporting detail, not extra steps', ()
 });
 Deno.test('select one TODO without rationale', () => selected({ step: 2 }, ['- TODO Second']));
 Deno.test('select matching rationale and include the TODO', () => selected({ step: 2, rationale: true }, ['- TODO Second', '', '- Second guidance']));
-Deno.test('full rationale excludes surrounding sections', () => selected({ rationale: true }, ['- ### First', '  - First guidance', '- ### Second', '  - Second guidance']));
+Deno.test('full rationale appends to tasks and excludes surrounding sections', () => selected({ rationale: true }, ['- TODO First', '- TODO Second', '', '- ### First', '  - First guidance', '- ### Second', '  - Second guidance']));
+Deno.test('no-tasks requires overview or rationale, not merely step', () => {
+  fails({ tasks: false }, /requires --overview or --rationale/);
+  fails({ tasks: false, step: 1 }, /requires --overview or --rationale/);
+});
+Deno.test('no-tasks supports overview, whole rationale and selected rationale', () => {
+  selected({ tasks: false, overview: true }, ['- Introduction'], '- Introduction\n' + sample);
+  selected({ tasks: false, rationale: true }, ['- ### First', '  - First guidance', '- ### Second', '  - Second guidance']);
+  selected({ tasks: false, step: 2, rationale: true }, ['- Second guidance']);
+  selected({ tasks: false, overview: true, rationale: true, step: 2 }, ['- Introduction', '', '- Second guidance'], '- Introduction\n' + sample);
+});
 Deno.test('invalid steps fail clearly', () => {
   for (const step of [0, -1, 3, 1.5]) fails({ step }, /Invalid recipe step/);
+});
+Deno.test('requested rationale explains an omitted section', () => {
+  for (const options of [{ rationale: true }, { rationale: true, step: 1 }, { rationale: true, tasks: false }]) {
+    fails(options, /omits the Rationale section; add one matching heading per Recipe TODO/, '- ## Recipe\n- TODO First');
+  }
 });
 Deno.test('missing and duplicate rationale fail clearly', () => {
   fails({ rationale: true }, /Missing rationale heading/, '- ## Recipe\n- TODO First');
