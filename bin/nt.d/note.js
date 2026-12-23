@@ -1437,7 +1437,7 @@ program
   .option('--seeded [mode:string]', 'Show the incoming terms, then a ↓↓↓ boundary (this produces that), then the content they produce [wide|list|omit|only]', { default: "wide" })
   .option('--terms <json:string>', 'Include terms from a JSON array of strings')
   .option('--dotfile', 'Use the ~/.ntabout dotfile cache instead of the per-project cache')
-  .option('--cache-bust', 'Clear the render cache before running')
+  .option('--cache-bust', 'Clear ALL shared temporary render-cache entries before running, or only the current .ntabout in dotfile mode; use after notebook updates')
   .example('Include folder context and omit generated sections', 'nt about Delegating --omit shell --omit see-also --rcfiles')
   .example('Seeded, wide: terms on one space-joined line (the default mode)', 'nt about --seeded Coding')
   .example('Seeded, list: one term per line', 'nt about --seeded=list Coding')

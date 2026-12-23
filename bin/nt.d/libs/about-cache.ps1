@@ -95,7 +95,7 @@ function Get-AboutCacheKey {
 
   $parts = @(
     'ntabout'
-    'v3'
+    'v4'
     ('topics=' + ((Get-AboutNormalizedTerms $Topics) -join [char]0x1F))
     ('omit=' + ((Get-AboutNormalizedTerms $Omit) -join [char]0x1F))
     ('seeded=' + ([string]$Seeded))

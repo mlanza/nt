@@ -169,8 +169,9 @@ try {
   if (-not $topics.Count) { return }
 
   $sections = @(Get-AboutSections)
-  # Namespace changes are not covered by the content cache's freshness check.
-  $cacheSpec = if (-not $hierarchy) { Get-AboutCacheSpec -Dotfile:$dotfile } else { $null }
+  # Cache freshness is deliberately controlled by expiry and explicit busting,
+  # including namespace membership and description changes.
+  $cacheSpec = Get-AboutCacheSpec -Dotfile:$dotfile
   $cacheKey = if ($cacheSpec -and $cacheSpec.Location -ne 'dotfile') {
     Get-AboutCacheKey -Topics $topics -Omit $omit -Seeded $seeded -Sources $selectedSources -Sections $sections
   } else { $null }
