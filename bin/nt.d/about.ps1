@@ -17,7 +17,8 @@ try {
       [string[]]$Topics,
       [string[]]$Omit,
       [string]$Seeded,
-      [object[]]$Sections
+      [object[]]$Sections,
+      [switch]$Hierarchy
     )
 
     & {
@@ -43,7 +44,9 @@ try {
       }
 
       $prereqs = $Topics | nt prereq | nt seen
-      $body = $Topics | nt seen | nt prereq | nt seen | nt page --less | nt tidy
+      $pageOptions = @('--less')
+      if ($Hierarchy) { $pageOptions += '--hierarchy' }
+      $body = $Topics | nt seen | nt prereq | nt seen | nt page @pageOptions | nt tidy
       $body
 
       foreach ($section in $Sections) {
@@ -73,11 +76,16 @@ try {
   $seeded = $null
   $cacheBust = $false
   $dotfile = $false
+  $hierarchy = $true
 
   for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = $args[$i]
 
-    if ($arg -eq '--rcfiles' -or $arg -eq '-rc') {
+    if ($arg -eq '--hierarchy') {
+      $hierarchy = $true
+    } elseif ($arg -like '--hierarchy=*') {
+      throw '--hierarchy does not take a value.'
+    } elseif ($arg -eq '--rcfiles' -or $arg -eq '-rc') {
       $rcfiles = $true
     } elseif ($arg -like '--rcfiles=*' -or $arg -like '-rc=*') {
       throw '--rcfiles / -rc does not take a value.'
@@ -161,7 +169,8 @@ try {
   if (-not $topics.Count) { return }
 
   $sections = @(Get-AboutSections)
-  $cacheSpec = Get-AboutCacheSpec -Dotfile:$dotfile
+  # Namespace changes are not covered by the content cache's freshness check.
+  $cacheSpec = if (-not $hierarchy) { Get-AboutCacheSpec -Dotfile:$dotfile } else { $null }
   $cacheKey = if ($cacheSpec -and $cacheSpec.Location -ne 'dotfile') {
     Get-AboutCacheKey -Topics $topics -Omit $omit -Seeded $seeded -Sources $selectedSources -Sections $sections
   } else { $null }
@@ -179,7 +188,7 @@ try {
     }
   }
 
-  $output = @(& Invoke-AboutRender -Topics $topics -Omit $omit -Seeded $seeded -Sections $sections)
+  $output = @(& Invoke-AboutRender -Topics $topics -Omit $omit -Seeded $seeded -Sections $sections -Hierarchy:$hierarchy)
   $output
 
   if ($cacheSpec) {

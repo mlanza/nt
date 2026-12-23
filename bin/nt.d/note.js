@@ -4,6 +4,7 @@ import { TextLineStream } from "https://deno.land/std/streams/text_line_stream.t
 import * as toml from "jsr:@std/toml";
 import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
+import { renderHierarchy } from "./libs/page-hierarchy.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -668,6 +669,18 @@ function page(options){
   return function(given){
     return given ? tskNamed(given, options).
       chain(Task.juxt(Task.of, name => tskGetPage(name, options))).
+      chain(([name, content]) => {
+        if (!options.hierarchy || options.format !== 'md' || content == null) return Task.of([name, content]);
+        return qry('[:find (pull ?p [:block/original-name :block/properties-text-values]) :where [?p :block/name]]')
+          .map(results => {
+            const pages = results.map(([p]) => p).filter(p => p['original-name']);
+            const descriptions = Object.fromEntries(pages.map(p => [
+              p['original-name'].toLowerCase(), p['properties-text-values']?.description
+            ]));
+            const hierarchy = renderHierarchy(name, pages.map(p => p['original-name']), descriptions);
+            return [name, hierarchy ? `${content}\n\n${hierarchy}` : content];
+          });
+      }).
       map(fmtBody(options)) : Task.of(null);
   }
 }
@@ -1173,6 +1186,7 @@ program
   .option('--json', 'Output JSON format')
   .option('--heading <level:number>', 'Heading level (0-5, where 0=no heading)', {default: 1})
   .option('--vacant', 'Include vacant entries')
+  .option('--hierarchy', 'Append namespace ancestors and descendants (Markdown only)')
   .option('--with-props', 'Include individual properties in content filtering')
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
   .option('-l, --less [patterns:string]', 'Less content matching regex patterns', { collect: true })
@@ -1396,6 +1410,7 @@ program
   .command('about')
   .alias('a')
   .arguments(demand("name..."))
+  .option('--hierarchy', 'Include namespace hierarchy in page content (already enabled by default)')
   .option('--omit <sections:string[]>', 'Omit generated sections by property key (e.g. shell, see-also); repeat --omit or use comma-separated keys', { collect: true })
   .description('Retrieves content for terms and their prerequisites; supplied terms are included by default')
   .option('-rc, --rcfiles', 'Include terms from .ntaboutrc files in the working directory, its ancestors, and your home directory')
