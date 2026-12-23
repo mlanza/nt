@@ -12,6 +12,18 @@ function fails(options, pattern, content = sample) {
   }
   throw new Error('Expected failure');
 }
+Deno.test('all modes reject nested recipe TODOs and supporting list items', () => {
+  for (const nested of ['  - TODO Second', '\t- TODO Second', '  - Supporting detail']) {
+    const content = sample.replace('- TODO Second', nested);
+    for (const options of [{}, { overview: true }, { step: 1 }, { rationale: true }, { rationale: true, tasks: false }]) {
+      fails(options, /Recipe must be a flat list/, content);
+    }
+  }
+});
+Deno.test('bare TODOs are rejected and fenced examples are ignored', () => {
+  fails({}, /top-level TODO list items/, sample.replace('- TODO First', 'TODO First'));
+  selected({}, ['- TODO First', '- TODO Second'], sample.replace('- TODO First', '- ```\n  - TODO Example\n- ```\n- TODO First'));
+});
 Deno.test('overview precedes the complete recipe without page properties', () => {
   selected({ overview: true }, ['- Introduction', '', '- TODO First', '- TODO Second'], 'tags:: Template\ndescription:: Example\n\n- Introduction\n' + sample);
 });

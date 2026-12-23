@@ -34,8 +34,33 @@ function section(content, title, exact = false) {
   return body.map(line => line.slice(Number.isFinite(indent) ? indent : 0)).join('\n').trim();
 }
 
+function validateFlatRecipe(content) {
+  const { lines, found } = headings(content);
+  const start = found.find(h => h.title.toLowerCase() === 'recipe');
+  const end = found.find(h => h.index > start.index && h.level <= start.level)?.index ?? lines.length;
+  const baseIndent = lines[start.index].match(/^\s*/)[0].length;
+  let fence = null;
+  for (const line of lines.slice(start.index + 1, end)) {
+    const text = line.replace(/^\s*(?:-\s+)?/, '');
+    const marker = text.match(/^(`{3,}|~{3,})/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (/^\s*[-+*]\s+/.test(line) && line.match(/^\s*/)[0].length > baseIndent) {
+      throw new Error('Recipe must be a flat list: nested list items are not allowed. Put guidance in Rationale and decompose tasks in the working copy.');
+    }
+    if (/^TODO(?:\s|$)/.test(text) && !/^\s*- TODO(?:\s|$)/.test(line)) {
+      throw new Error('Recipe steps must be top-level TODO list items written as "- TODO ...".');
+    }
+  }
+}
+
 function validateHarmony(content, todos) {
   section(content, 'Recipe');
+  validateFlatRecipe(content);
   const rationale = section(content, 'Rationale');
   const titles = todos.map(todo => todo.replace(/^- TODO\s*/, ''));
   const { found } = headings(rationale);
