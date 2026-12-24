@@ -146,14 +146,83 @@ test("empty successful output creates no context message", async () => {
   assert.deepEqual(f.messages, []);
 });
 
-test("skip flags preserve renderer but never run about", async () => {
-  for (const flag of ["-c", "--continue", "--continue=true", "--no-ntabout"]) {
+test("explicit skip flag preserves renderer but never runs about", async () => {
+  for (const flag of ["--no-ntabout"]) {
     const f = await fixture({ argv: [flag] });
     await f.start();
     await f.beforeStart();
     assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
     assert.deepEqual(f.executions, []);
     assert.deepEqual(f.messages, []);
+  }
+});
+
+test("continued launch still bootstraps a later new session", async () => {
+  for (const flag of ["-c", "--continue", "--continue=true"]) {
+    const f = await fixture({ argv: [flag], entries: [
+      { type: "custom_message", customType: "nt-about-bootstrap", content: "already", display: true },
+    ] });
+    await f.start();
+    await f.beforeStart();
+    assert.equal(f.executions.length, 0);
+    await f.start("new", "session-2");
+    await f.beforeStart("session-2");
+    assert.equal(f.executions.length, 1);
+    assert.equal(f.messages.length, 1);
+  }
+});
+
+test("continued replacement waits for preload in either startup ordering", async () => {
+  for (const flag of ["-c", "--continue", "--continue=true"]) {
+    for (const launchFirst of [true, false]) {
+      let finish;
+      const result = new Promise((resolve) => { finish = resolve; });
+      // Pi replaces the extension runtime; argv still describes the old launch.
+      const f = await fixture({ argv: [flag], result });
+      const first = launchFirst ? f.beforeStart("session-2") : f.start("new", "session-2");
+      const second = launchFirst ? f.start("new", "session-2") : f.beforeStart("session-2");
+      let ready = false;
+      const request = Promise.resolve(launchFirst ? first : second).then(() => { ready = true; });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(ready, false);
+      assert.equal(f.executions.length, 1);
+      assert.equal(f.messages.length, 0);
+      finish({ code: 0, stdout: "Fresh notebook context", stderr: "" });
+      await Promise.all([first, second, request]);
+      assert.equal(f.messages.length, 1);
+      assert.deepEqual(f.sendOptions, [{ triggerTurn: false }]);
+      await f.beforeStart("session-2");
+      assert.equal(f.executions.length, 1);
+    }
+  }
+});
+
+test("continued launch never duplicates existing bootstrap in either ordering", async () => {
+  for (const flag of ["-c", "--continue", "--continue=true"]) {
+    for (const reason of ["startup", "new", "resume", "reload", "fork"]) {
+      for (const launchFirst of [true, false]) {
+        const f = await fixture({ argv: [flag], entries: [
+          { type: "custom_message", customType: "nt-about-bootstrap", content: "already", display: true },
+        ] });
+        if (launchFirst) await f.beforeStart();
+        await f.start(reason);
+        await f.beforeStart();
+        assert.equal(f.executions.length, 0);
+        assert.equal(f.messages.length, 0);
+      }
+    }
+  }
+});
+
+test("explicit no-ntabout opts out of later new sessions too", async () => {
+  for (const argv of [["--no-ntabout"], ["-c", "--no-ntabout"]]) {
+    const f = await fixture({ argv });
+    await f.beforeStart("session-2");
+    await f.start("new", "session-2");
+    await f.beforeStart("session-2");
+    assert.deepEqual([...f.renderers.keys()], ["nt-about-bootstrap"]);
+    assert.equal(f.executions.length, 0);
+    assert.equal(f.messages.length, 0);
   }
 });
 
@@ -170,8 +239,10 @@ test("dotfile location adds the opt-in flag to bootstrap and terms", async () =>
   }
 });
 
-test("reload/resume skip bootstrap; new sessions run it", async () => {
-  const f = await fixture();
+test("reload/resume preserve existing bootstrap; new sessions run it", async () => {
+  const f = await fixture({ entries: [
+    { type: "custom_message", customType: "nt-about-bootstrap", content: "already", display: true },
+  ] });
   await f.start("reload", "session-1");
   await f.start("resume", "session-1");
   assert.deepEqual(f.executions, []);
@@ -219,13 +290,15 @@ test("first model request waits for bootstrap even when launcher submits first",
   }
 });
 
-test("first model request does not bootstrap resumed, reloaded, or forked sessions", async () => {
-  for (const reason of ["resume", "reload", "fork"]) {
-    const f = await fixture();
-    await f.start(reason);
-    await f.beforeStart();
-    assert.equal(f.executions.length, 0);
-    assert.equal(f.messages.length, 0);
+test("missing bootstrap is supplied regardless of session reason or old continue flag", async () => {
+  for (const argv of [[], ["-c"], ["--continue"], ["--continue=true"]]) {
+    for (const reason of ["startup", "new", "resume", "reload", "fork"]) {
+      const f = await fixture({ argv });
+      await f.start(reason);
+      await f.beforeStart();
+      assert.equal(f.executions.length, 1);
+      assert.equal(f.messages.length, 1);
+    }
   }
 });
 

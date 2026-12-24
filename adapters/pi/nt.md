@@ -4,7 +4,9 @@
 
 ## Startup ordering
 
-The adapter shares one bootstrap promise per session between `session_start` and `before_agent_start`. The latter waits for notebook expansion before the first model request, even when a CLI extension submits its task before this adapter's startup handler runs. Reload, resume, fork, `--continue`, and `--no-ntabout` do not initiate a preload.
+The adapter shares one bootstrap promise per session between `session_start` and `before_agent_start`. The latter waits for notebook expansion before the first model request, even when a CLI extension submits its task before this adapter's startup handler runs.
+
+An existing `nt-about-bootstrap` message on the active branch prevents another preload. Returning to a seeded session therefore does not repeat `nt about`, including on reload, resume, fork, or a `--continue` launch. If the message is absent, the adapter supplies baseline context regardless of the session-start reason or original process flags. In particular, `/new` and `/baton` can bootstrap fresh context even when the process originally launched with `-c` / `--continue`; launcher-first ordering shares the same work rather than caching a skipped startup. `--no-ntabout` remains an explicit process-wide opt-out, including later new sessions.
 
 The bootstrap uses `pi.sendMessage(..., { triggerTurn: false })`. While Pi prepares a run, this queues the context for persistence before the initial prompt rather than steering it into a later turn. The visible `nt-about-bootstrap` message remains in model context and renders when the session is restored.
 
@@ -20,4 +22,6 @@ The `terms` tool now compares successful lookup output against bootstrap message
 
 ## Tests
 
-Run `node --test specs/pi-terms.tests.mjs specs/pi-input.tests.mjs` from the repository root. Tests cover both startup orderings with delayed expansion, one execution shared by both hooks, non-triggering delivery, new-session isolation, restored context, skip flags, exact-match lookup reuse, different-content and error handling, and existing prompt-expansion behavior.
+Run `node --test specs/pi-terms.tests.mjs specs/pi-input.tests.mjs` from the repository root. Tests cover both startup orderings with delayed expansion (including a replacement runtime under continued-launch argv), one execution shared by both hooks, non-triggering delivery, new-session isolation, restored-context duplicate guards, missing baseline across session-start reasons, explicit opt-out, exact-match lookup reuse, different-content and error handling, and existing prompt-expansion behavior. These adapter tests do not claim to resolve effective-model-context projection, cache freshness, or failed-bootstrap-marker policy.
+
+After the tested patch was applied, the Director live-tested `/reload` followed by `/baton` and reported “That worked.” This is Director-reported live validation, separate from the mocked adapter regression tests; it is not a captured first-request payload or an independent cache/visibility investigation.

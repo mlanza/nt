@@ -288,7 +288,7 @@ Optionally, pass a JSON array to prepend terms for a launch:
 pi --terms '["What","Not"]'
 ```
 
-CLI terms come first; duplicates are removed, keeping the first occurrence.  Existing `--no-ntabout` and `--continue` behavior still applies.
+CLI terms come first; duplicates are removed, keeping the first occurrence. `--no-ntabout` disables preloading, including later new sessions. Returning to a session with an existing `nt-about-bootstrap` message does not repeat the preload. If that message is absent, the adapter supplies baseline context regardless of the session-start reason or original `-c` / `--continue` launch flags, so later `/new` and `/baton` sessions can receive fresh context.
 
 The Pi adapter waits for this preload before the first model request, including when a subagent launcher submits a task during startup. It does not trigger an additional turn. See the [adapter's startup-ordering notes](adapters/pi/nt.md).
 

@@ -154,16 +154,6 @@ function withFinalBlankLine(text: string) {
   return trimmed ? `${trimmed}\n\n` : "";
 }
 
-function launchedWithContinueFlag(argv = process.argv) {
-  const args = Array.isArray(argv) ? argv.slice(2) : [];
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? "";
-    if (arg === "-c" || arg === "--continue") return true;
-    if (arg.startsWith("--continue=")) return true;
-  }
-  return false;
-}
-
 function launchedWithNoNtAboutFlag(argv = process.argv) {
   const args = Array.isArray(argv) ? argv.slice(2) : [];
   return args.includes("--no-ntabout");
@@ -311,7 +301,6 @@ async function runNtAbout(
 async function startupBootstrap(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
-  eventReason: string,
 ) {
   const hasExistingBootstrap = () => {
     const entries = ctx.sessionManager.getBranch();
@@ -321,11 +310,6 @@ async function startupBootstrap(
   };
 
   if (hasExistingBootstrap()) return;
-
-  const continuedLaunch = launchedWithContinueFlag();
-  const shouldRunBootstrap = eventReason === "new" ||
-    (eventReason === "startup" && !continuedLaunch);
-  if (!shouldRunBootstrap) return;
 
   const cwd = ctx.cwd || process.cwd();
   const timeoutSeconds = Number(process.env.NTABOUT_TIMEOUT);
@@ -392,14 +376,12 @@ async function startupBootstrap(
 
 export function installNtAboutBootstrap(pi: ExtensionAPI) {
   const bootstrapWork = new Map<string, Promise<void>>();
-  let sessionReason = "startup";
 
   function ensureBootstrap(ctx: ExtensionContext) {
-    if (sessionReason !== "startup" && sessionReason !== "new") return;
     const key = ctx.sessionManager.getSessionId();
     let work = bootstrapWork.get(key);
     if (!work) {
-      work = startupBootstrap(pi, ctx, sessionReason);
+      work = startupBootstrap(pi, ctx);
       bootstrapWork.set(key, work);
     }
     return work;
@@ -435,10 +417,11 @@ export function installNtAboutBootstrap(pi: ExtensionAPI) {
     },
   );
 
-  if (launchedWithNoNtAboutFlag() || launchedWithContinueFlag()) return;
+  if (launchedWithNoNtAboutFlag()) return;
 
-  pi.on("session_start", async (event, ctx) => {
-    sessionReason = event.reason;
+  // Restored notebook context, not the process's original launch flags or
+  // session reason, determines whether this session needs a preload.
+  pi.on("session_start", async (_event, ctx) => {
     await ensureBootstrap(ctx);
   });
 
