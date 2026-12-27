@@ -371,7 +371,11 @@ function tskLogseq(method, args){
       resolve(result);
 
     } catch (ex) {
-      reject(ex);
+      // Unreachable endpoint (e.g. Logseq closed under auto/api) should
+      // read as one guidance line, not a fetch stack trace.
+      reject(ex instanceof TypeError && !ex?.message?.startsWith('HTTP ')
+        ? new Guidance(`Could not reach the Logseq HTTP API at ${config.logseq.endpoint}. Is Logseq open with Developer Mode and the HTTP API enabled? (Read commands work without it under NT_BACKEND=file/auto.)`)
+        : ex);
     }
   });
 }

@@ -229,8 +229,7 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] Flip the default backend to `auto` and verify the full matrix
-- DOING [#B] Checkpoint Step 6b as a single-purpose save
+- (queue empty: Steps 1-6 complete; prune completed items per Tasking)
 
 ## Work plan, in baby steps
 
