@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { buildIndex, identifyFromIndex } from "./libs/file-index.js";
+import { buildIndex, identifyFromIndex, parsePropList } from "./libs/file-index.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -284,15 +284,19 @@ function tskGetJournalPage(datestamp){
 const getJournalPage = comp(promise, tskGetJournalPage);
 
 let fileIndexPromise;
-function tskIdentifyFile(given){
+function tskFileIndex(){
   return new Task(async function(reject, resolve){
     try {
       fileIndexPromise ??= buildIndex(config.logseq.repo);
-      resolve(identifyFromIndex(await fileIndexPromise, given));
+      resolve(await fileIndexPromise);
     } catch (ex) {
       reject(ex);
     }
   });
+}
+
+function tskIdentifyFile(given){
+  return tskFileIndex().map(index => identifyFromIndex(index, given));
 }
 
 function tskIdentify(given){
@@ -373,6 +377,13 @@ function qryPrerequisites(name){
   });
 }
 
+function qryPrerequisitesFile(name){
+  return tskFileIndex().map(index => {
+    const entry = index.byName.get(name.toLowerCase());
+    return parsePropList(entry?.properties?.prerequisites);
+  });
+}
+
 function tskPrerequisites(name){
   return name ? new Task(async function(reject, resolve){
     const seen = new Set();
@@ -387,7 +398,9 @@ function tskPrerequisites(name){
       seen.add(name);
       result.push(name);                   // keep "first name comes up top" order
 
-      const prereqs = await promise(qryPrerequisites(name));
+      const prereqs = config.logseq.backend === 'file'
+        ? await promise(qryPrerequisitesFile(name))
+        : await promise(qryPrerequisites(name));
       for (const prereqName of prereqs) {
         await dfs(prereqName);             // nesting until leaf nodes
       }
@@ -892,6 +905,16 @@ function qryPage(name){
   return qry(`[:find (pull ?p [*]) :where [?p :block/original-name "$1"]]`, name);
 }
 
+// File-backed qryPage: synthetic result in the API shape fmtProps
+// consumes, with properties-text-values taken verbatim from the
+// preamble (what the file says; see spec semantic differences).
+function qryPageFile(name){
+  return tskFileIndex().map(index => {
+    const entry = index.byName.get(name.toLowerCase());
+    return entry ? [[{"original-name": entry.originalName, "properties-text-values": entry.properties}]] : [];
+  });
+}
+
 function fmtProps(options, selected = []){
   return function([name, results]){
     const ptv = results[0]?.[0]?.["properties-text-values"];
@@ -943,7 +966,7 @@ function fmtBody({heading, format, vacant}){
 function props(options){
   return function(given, ...properties){
     return given ? tskNamed(given).
-      chain(Task.juxt(Task.of, qryPage)).
+      chain(Task.juxt(Task.of, config.logseq.backend === 'file' ? qryPageFile : qryPage)).
       map(fmtProps(options, properties)).
       map(fmtBody(options)) : Task.of(null);
   }

@@ -1,4 +1,4 @@
-import { buildIndex, identifyFromIndex } from '../bin/nt.d/libs/file-index.js';
+import { buildIndex, identifyFromIndex, parsePropList } from '../bin/nt.d/libs/file-index.js';
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
 
 // Fixture graph in .work/, rebuilt per run. No Logseq API involved:
@@ -19,6 +19,7 @@ async function fixture() {
   await write('pages/Hat%2FProducer.md', '- body\n');
   await write('pages/33 Series%3A A Man %26 His Design.md', '- body\n');
   await write('pages/Transformer.md', 'alias:: [[Faux command]], plain alias\n\n- body\n');
+  await write('pages/Coding.md', 'tags:: AI, Skill, [[Shell]]\nprerequisites:: [[Validating Coding Work]], plain prereq\ndescription:: Use when developing or debugging a program or an app.\n\n- body\n');
   await write('pages/Secret%2FHidden.md', '- not resolvable\n');
   await write('journals/2026_12_06.md', '- journal body\n');
   return await buildIndex(repo);
@@ -109,6 +110,15 @@ Deno.test('preamble survives a parse/stringify round-trip', () => {
   }
   if (!out.includes('- TODO Prioritize completing [[PFMM]]')) throw new Error(`body lost:\n${out}`);
   if (!out.startsWith('tags::')) throw new Error(`preamble not first:\n${out}`);
+});
+
+Deno.test('index entries carry raw preamble properties', () => {
+  const entry = index.byName.get('coding');
+  equal(entry.properties.description, 'Use when developing or debugging a program or an app.');
+  equal(parsePropList(entry.properties.prerequisites), ['Validating Coding Work', 'plain prereq']);
+  equal(parsePropList('[[Hello, World]], plain'), ['Hello, World', 'plain']);
+  equal(parsePropList('[[Elephant]], [[Committing Changes]], bare'), ['Elephant', 'Committing Changes', 'bare']);
+  equal(parsePropList(undefined), []);
 });
 
 Deno.test('hidden paths are excluded from resolution', () => {

@@ -62,21 +62,32 @@ function parsePreamble(text) {
   return props;
 }
 
-// alias:: values may be bare ("ADT"), wikified ("[[Faux command]]"),
-// or a comma list mixing both ("[[Faux command]], plain").
-function parseAliases(value) {
+// Property list values may be bare ("ADT"), wikified ("[[Faux command]]"),
+// or a comma list mixing both ("[[Faux command]], plain"). Commas inside
+// [[brackets]] belong to the name, not the separator.
+function parsePropList(value) {
   if (!value) return [];
   const found = [];
-  const rest = value.replace(/\[\[([^\]]+)\]\]/g, (_m, inner) => {
-    found.push(inner.trim());
-    return ',';
-  });
-  for (const part of rest.split(',')) {
-    const name = part.trim();
-    if (name) found.push(name);
+  let i = 0;
+  while (i < value.length) {
+    while (i < value.length && (value[i] === ' ' || value[i] === ',')) i++;
+    if (i >= value.length) break;
+    if (value.startsWith('[[', i)) {
+      const end = value.indexOf(']]', i + 2);
+      if (end === -1) break;
+      found.push(value.slice(i + 2, end).trim());
+      i = end + 2;
+    } else {
+      const end = value.indexOf(',', i);
+      const name = value.slice(i, end === -1 ? value.length : end).trim();
+      if (name) found.push(name.replace(/\[\]|^\[|\]$/g, '').trim());
+      i = end === -1 ? value.length : end;
+    }
   }
-  return [...new Set(found)];
+  return [...new Set(found.filter(Boolean))];
 }
+
+const parseAliases = parsePropList;
 
 async function listMd(dir) {
   const files = [];
@@ -142,6 +153,7 @@ async function buildIndex(repo) {
       path,
       journalDay: undefined,
       aliases: parseAliases(preamble.get('alias')),
+      properties: Object.fromEntries(preamble),
     };
     entries.push(entry);
     put(filenameName, entry);
@@ -162,6 +174,7 @@ async function buildIndex(repo) {
       path,
       journalDay: day,
       aliases: [],
+      properties: {},
     };
     entries.push(entry);
     put(entry.originalName, entry);
@@ -211,4 +224,4 @@ function identifyFromIndex(index, given) {
   return { given, day, normalized, name, alias, path };
 }
 
-export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, parseAliases, parsePreamble };
+export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, parseAliases, parsePreamble, parsePropList };

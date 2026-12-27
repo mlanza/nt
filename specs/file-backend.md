@@ -228,9 +228,10 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] Add preamble round-trip test reproducing the dropped preamble
-- DONE [#B] Emit properties-only preamble block in the logseq-page Stringifier
-- DOING [#B] Verify round-trip and existing specs, checkpoint Step 2
+- DONE [#B] Carry raw preamble properties on index entries and parse property lists
+- DONE [#B] File-backed `prereq` from the preamble, parity vs API on the corpus
+- DONE [#B] File-backed `props` from the preamble, parity vs API on the corpus
+- DOING [#B] Checkpoint Step 3 as a single-purpose save
 - TODO File-backed `prereq` and `props` from the preamble
 - TODO File-backed filtered `page` and `--hierarchy` from the index
 - TODO Whole-graph index for `pages tags has alias backlinks search section`
