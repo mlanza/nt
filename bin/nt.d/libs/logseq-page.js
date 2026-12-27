@@ -452,6 +452,23 @@ class Stringifier {
         // Add blank line after properties
         lines.push('');
         lastBlock = 'props';
+      } else if (properties && !content && Object.keys(properties).length > 0) {
+        // Page preamble: Parser yields it as a properties-only block with
+        // empty content. Emit values as written (arrays re-wikify items
+        // containing spaces); scalars stay raw so [[refs]] and titles
+        // are not double-wrapped.
+        for (const [key, value] of Object.entries(properties)) {
+          if (Array.isArray(value)) {
+            const formattedValue = value.map(item =>
+              item.includes(' ') ? `[[${item}]]` : item
+            ).join(', ');
+            lines.push(`${indent}${key}:: ${formattedValue}`);
+          } else {
+            lines.push(`${indent}${key}:: ${value}`);
+          }
+        }
+        lines.push('');
+        lastBlock = 'props';
       } else if (content) {
         let props = false;
         const [line, ...parts] = content.split("\n");

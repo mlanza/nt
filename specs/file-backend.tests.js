@@ -1,4 +1,5 @@
 import { buildIndex, identifyFromIndex } from '../bin/nt.d/libs/file-index.js';
+import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
 
 // Fixture graph in .work/, rebuilt per run. No Logseq API involved:
 // these expectations mirror `nt ident` output recorded against the
@@ -81,6 +82,33 @@ Deno.test('missing page is not-found by construction', () => {
     given: 'NoSuchPageXYZ', day: false, normalized: null,
     name: 'NoSuchPageXYZ', alias: null, path: `${pages}/NoSuchPageXYZ.md`,
   });
+});
+
+Deno.test('preamble survives a parse/stringify round-trip', () => {
+  const text = [
+    'tags:: Programming, [[Wholemeal programming]], [[FCIS]]',
+    'creed:: [[Start with simulation]]',
+    'repo:: https://github.com/mlanza/atomic',
+    'icon:: ⚛️',
+    '',
+    '- TODO Prioritize completing [[PFMM]]',
+    '  collapsed:: true',
+    '- plain body line',
+    '',
+  ].join('\n');
+  const out = LogseqPage.stringify(LogseqPage.parse(text));
+  // Scalar preamble lines round-trip exactly. tags:: items are stored
+  // bracket-stripped by the parser, so [[FCIS]] returns as bare FCIS;
+  // assert the property survives with all three values instead.
+  for (const line of text.trim().split('\n').filter(l => l && !l.startsWith('-') && !l.startsWith(' ') && !l.startsWith('tags::'))) {
+    if (!out.split('\n').includes(line)) throw new Error(`preamble line lost: ${line}\n--- output ---\n${out}`);
+  }
+  const tags = out.split('\n').find(l => l.startsWith('tags::')) ?? '';
+  if (!['Programming', '[[Wholemeal programming]]', 'FCIS'].every(v => tags.includes(v))) {
+    throw new Error(`tags preamble degraded: ${tags}\n--- output ---\n${out}`);
+  }
+  if (!out.includes('- TODO Prioritize completing [[PFMM]]')) throw new Error(`body lost:\n${out}`);
+  if (!out.startsWith('tags::')) throw new Error(`preamble not first:\n${out}`);
 });
 
 Deno.test('hidden paths are excluded from resolution', () => {
