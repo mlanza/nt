@@ -228,14 +228,8 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] File-backed filtered `page` (parse + existing selectBlock filters)
-- DONE [#B] File-backed `--hierarchy` from the index and description preambles
-- DONE [#B] Verify `nt about` cold with dead endpoint vs API output
-- DOING [#B] Checkpoint Step 4 as a single-purpose save
-- TODO File-backed `prereq` and `props` from the preamble
-- TODO File-backed filtered `page` and `--hierarchy` from the index
 - TODO Whole-graph index for `pages tags has alias backlinks search section`
-- TODO Flip the default backend to `auto` and update README Getting Started
+- TODO Flip the default backend to `auto` (README Getting Started already documents `NT_BACKEND`)
 
 ## Work plan, in baby steps
 
