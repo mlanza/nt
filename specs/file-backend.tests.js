@@ -1,4 +1,4 @@
-import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList } from '../bin/nt.d/libs/file-index.js';
+import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, referencesOf, scanReferences, searchPages } from '../bin/nt.d/libs/file-index.js';
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
 
 // Fixture graph in .work/, rebuilt per run. No Logseq API involved:
@@ -21,7 +21,8 @@ async function fixture() {
   await write('pages/Transformer.md', 'alias:: [[Faux command]], plain alias\n\n- body\n');
   await write('pages/Coding.md', 'tags:: AI, Skill, [[Shell]]\nprerequisites:: [[Validating Coding Work]], plain prereq\ndescription:: Use when developing or debugging a program or an app.\n\n- body\n');
   await write('pages/Secret%2FHidden.md', '- not resolvable\n');
-  await write('pages/Headed.md', '# Headed\nprerequisites:: [[Atomic]]\nalias:: HeadedAlias\n\n- body\n');
+  await write('pages/Headed.md', '# Headed\nprerequisites:: [[Atomic/Child]]\nalias:: HeadedAlias\n\n- body\n');
+  await write('pages/Linking.md', '- quixotic link to [[Atomic]], via [[HeadedAlias]], and #PFMM and #[[Await use case]] and [[Atomic/Child]]\n');
   await write('journals/2026_12_06.md', '- journal body\n');
   return await buildIndex(repo);
 }
@@ -128,7 +129,7 @@ Deno.test('property-only child block keeps its raw line', () => {
 
 Deno.test('properties after a title heading still index (prerequisites/alias)', () => {
   equal(ident('HeadedAlias').name, 'Headed');
-  equal(parsePropList(index.byName.get('headed').properties.prerequisites), ['Atomic']);
+  equal(parsePropList(index.byName.get('headed').properties.prerequisites), ['Atomic/Child']);
 });
 
 Deno.test('listPages splits regular/journal and excludes hidden', () => {
@@ -147,6 +148,23 @@ Deno.test('pagesWithProp matches any/all, case-sensitively', () => {
   equal(pagesWithProp(index, 'alias', ['ADT'], 'any'), ['Abstract data type']);
   equal(pagesWithProp(index, 'prerequisites', ['Validating Coding Work'], 'any'), ['Coding']);
   equal(pagesWithProp(index, 'nosuchprop', ['x'], 'any'), []);
+});
+
+Deno.test('referencesOf finds wikilinks and hashtags', () => {
+  equal([...referencesOf('- see [[Atomic]] and #PFMM and #[[Await use case]]')].sort(), ['atomic', 'await use case', 'pfmm']);
+});
+
+Deno.test('scanReferences finds linking pages incl. fileless targets', async () => {
+  equal(await scanReferences(index, ['Atomic']), ['Headed', 'Linking']);
+  equal(await scanReferences(index, ['HeadedAlias']), ['Linking']);
+  equal(await scanReferences(index, ['PFMM']), ['Linking']);
+  // Headed links Atomic only via [[Atomic/Child]] (descendant counts)
+  equal(await scanReferences(index, ['Atomic/Child/Missing']), []);
+});
+
+Deno.test('searchPages is substring over contents', async () => {
+  equal(await searchPages(index, 'QUIXOTIC'), ['Linking']);
+  equal(await searchPages(index, 'zzqqx'), []);
 });
 
 Deno.test('hidden paths are excluded from resolution', () => {

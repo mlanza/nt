@@ -228,10 +228,10 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] File-backed `pages` and `tags`/`has`/`alias` from index properties
-- DOING [#B] Verify `pages`/`tags`/`has`/`alias` set parity vs API, checkpoint Step 5a
-- TODO File-backed `backlinks` and `search` from a whole-graph scan
-- TODO Verify `section` rides along (page + tags + props), checkpoint Step 5b
+- DONE [#B] File-backed `backlinks` from a direct-reference scan
+- DONE [#B] File-backed `search` as substring over page contents
+- DONE [#B] Verify `section` rides along (page + tags + props), checkpoint Step 5b
+- DOING [#B] Checkpoint Step 5b as a single-purpose save
 - TODO Flip the default backend to `auto` (README Getting Started already documents `NT_BACKEND`)
 
 ## Work plan, in baby steps

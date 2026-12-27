@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList } from "./libs/file-index.js";
+import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -759,6 +759,11 @@ function ident(){
 }
 
 function search(term){
+  if (config.logseq.backend === 'file') {
+    return tskFileIndex().chain(index => new Task(async function(reject, resolve){
+      try { resolve(await searchPages(index, term)); } catch (ex) { reject(ex); }
+    }));
+  }
   return new Task(function(reject, resolve){
     tskLogseq('logseq.Editor.search', [term]).
       fork(reject, async function(result){
@@ -859,6 +864,14 @@ function qryBacklinks(name, limit = Infinity){
     try {
       if (!name) {
         throw new Error('Page name is required');
+      }
+
+      if (config.logseq.backend === 'file') {
+        const ids = await identify(name);
+        const index = await promise(tskFileIndex());
+        const names = await scanReferences(index, [name, ids.normalized, ids.name, ids.alias]);
+        resolve(names.slice(0, limit));
+        return;
       }
 
       const items = await promise(qry(`[:find (pull ?b [:block/content :block/page]) :where [?b :block/path-refs ?p] [?p :block/name "$1"]]`, name.toLowerCase()).map(take(limit)));
@@ -1418,7 +1431,7 @@ program
 program
   .command('search')
   .alias('s')
-  .description(`Search pages ${PIPEABLE}`)
+  .description(`Search pages ${PIPEABLE} (file backend: substring match over page contents, not fuzzy search)`)
   .arguments(demand("term"))
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')
@@ -1456,7 +1469,7 @@ program
 program
   .command('backlinks')
   .alias('b')
-  .description(`List pages that reference a given term ${PIPEABLE}`)
+  .description(`List pages that reference a given term ${PIPEABLE} (file backend: direct-reference scan; namespace descendants counted, inherited/block-ref nuances approximated)`)
   .arguments(demand("name"))
   .option('--limit <type:integer>', 'Limit to N entries (omit for no limit)', {default: Infinity})
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})

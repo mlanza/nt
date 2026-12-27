@@ -254,4 +254,44 @@ function pagesWithProp(index, prop, vals, mode = 'any') {
   return index.entries.filter(hits).map(e => e.originalName);
 }
 
-export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, listPages, pagesWithProp, parseAliases, parsePreamble, parsePropList };
+// Direct references in page text: [[Name]], #[[Name]], #Tag.
+// A text scan at page granularity stands in for Logseq's
+// :block/path-refs (which also inherits refs from ancestor blocks;
+// at page level that lands on the same page).
+function referencesOf(text) {
+  const refs = new Set();
+  for (const m of text.matchAll(/\[\[([^\]]+)\]\]|#([A-Za-z0-9_-]+)/g)) {
+    refs.add((m[1] ?? m[2]).trim().toLowerCase());
+  }
+  return refs;
+}
+
+async function scanReferences(index, targetNames) {
+  const targets = [...new Set(targetNames.filter(Boolean).map(n => n.toLowerCase()))];
+  const names = [];
+  for (const entry of index.entries) {
+    let text;
+    try { text = await Deno.readTextFile(entry.path); } catch { continue; }
+    const refs = referencesOf(text);
+    // Exact match, or a namespace descendant ([[Atomic/Way]] also
+    // links Atomic, mirroring Logseq's :block/path-refs ancestors).
+    const hit = targets.some(t => refs.has(t) || [...refs].some(r => r.startsWith(`${t}/`)));
+    if (targets.length && hit) names.push(entry.originalName);
+  }
+  return names;
+}
+
+// Substring search over page contents (documented behavior change
+// from the API's fuzzy/full-text search; see spec).
+async function searchPages(index, term) {
+  const needle = term.toLowerCase();
+  const names = [];
+  for (const entry of index.entries) {
+    let text;
+    try { text = await Deno.readTextFile(entry.path); } catch { continue; }
+    if (text.toLowerCase().includes(needle)) names.push(entry.originalName);
+  }
+  return names;
+}
+
+export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, listPages, pagesWithProp, parseAliases, parsePreamble, parsePropList, referencesOf, scanReferences, searchPages };
