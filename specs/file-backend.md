@@ -219,18 +219,18 @@ in the config file. Resolution rules:
 - `file`: Tier 1–3 commands never fetch. Tier 4 commands fail fast
   with a guidance error naming the command and the missing endpoint —
   not a raw `Fetch failed` stack.
-- `api` (and unset, for now): today's behavior, byte for byte.
-- `auto` (the eventual default once parity tests pass): file backend
-  for Tiers 1–3, API for Tier 4. There is no silent cross-backend
+- `api`: today's behavior, byte for byte.
+- `auto` (the default since Step 6): file backend for Tiers 1–3, API
+  for Tier 4. A token is required only when a Tier 4 command actually
+  runs. There is no silent cross-backend
   fallback on a miss; a page the file index cannot find is reported
   not-found by the file backend, full stop. Silent fallback would
   resurrect the dependency exactly when the user is trying to avoid it.
 
 ## Tasks
 
-- DONE [#B] Tier 4 guidance errors under the file backend (`query`/`post`/`wipe`/`update`)
-- DOING [#B] Verify Tier 4 guidance + API regression, checkpoint Step 6a
-- TODO Flip the default backend to `auto` (README Getting Started already documents `NT_BACKEND`)
+- DONE [#B] Flip the default backend to `auto` and verify the full matrix
+- DOING [#B] Checkpoint Step 6b as a single-purpose save
 
 ## Work plan, in baby steps
 

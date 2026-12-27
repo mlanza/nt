@@ -124,8 +124,8 @@ Set these env vars:
 
 * **LOGSEQ_REPO** - path to the Logseq repo
 * **LOGSEQ_ENDPOINT** - HTTP API endpoint (default is http://127.0.0.1:12315/api)
-* **LOGSEQ_TOKEN** / **LOGSEQ_API_SERVER_TOKEN** - a token you configured for the HTTP API (not required under `NT_BACKEND=file`; see Backend below)
-* **NT_BACKEND** - `api` (default), `file`, or `auto`; see Backend below
+* **LOGSEQ_TOKEN** / **LOGSEQ_API_SERVER_TOKEN** - a token you configured for the HTTP API (required up front only under `NT_BACKEND=api`; under `auto` only when a Tier 4 command runs; see Backend below)
+* **NT_BACKEND** - `auto` (default), `api`, or `file`; see Backend below
 * **NOTE_CONFIG** - path to optional config (e.g., `~/.config/nt/config.toml`)
 
 The config file, in addition to providing an alternate means to setting `repo`, `endpoint`, and `token`, is useful for [content filtering](#content-filtering).
@@ -146,15 +146,15 @@ token = 'mellon'
 export NT_BACKEND=file   # or: backend = 'file' under [logseq] in config.toml
 ```
 
-* **`api`** (default) - every graph command talks HTTP to a running Logseq app at `LOGSEQ_ENDPOINT`. This is the behavior `nt` has always had, unchanged.
-* **`file`** - no Logseq app, no HTTP API, and no token required. `nt` reads the graph's Markdown files directly under `LOGSEQ_REPO` (filename index plus preamble/block parsing). Freed commands include `name`, `path`, `ident`, `write`, `recipe`, `page` (any filter, including `--hierarchy`), `prereq`, `props`, and by composition `about` and `expand`. Commands that inherently need Logseq's database or block mutations (`query`, `post`, `wipe`, hidden `update`) are not file-backed, and whole-graph commands (`pages`, `tags`, `has`, `alias`, `backlinks`, `search`, `section`) are not yet; under `file` those still go to the API and fail if it (or a token) is unavailable.
-* **`auto`** - the planned eventual default: file backend where possible, API for the rest. For now `auto` behaves exactly as `api` until the remaining tiers land; the flip is a deliberate, separate step (see `specs/file-backend.md`).
+* **`api`** - every graph command talks HTTP to a running Logseq app at `LOGSEQ_ENDPOINT`. `nt`'s original behavior, still selectable explicitly; a token is required up front.
+* **`file`** - no Logseq app, no HTTP API, and no token required. `nt` reads the graph's Markdown files directly under `LOGSEQ_REPO` (filename index plus preamble/block parsing). Freed commands include `name`, `path`, `ident`, `write`, `recipe`, `page` (any filter, including `--hierarchy`), `prereq`, `props`, `pages`, `tags`, `has`, `alias`, `backlinks`, `search`, and by composition `about`, `expand`, and `section`. The only commands not file-backed are those that inherently need Logseq's database or block mutations (`query`, `post`, `wipe`, hidden `update`); under `file` they fail fast with a guidance line.
+* **`auto`** (default) - file backend for everything file-backed, API for Tier 4 (`query`/`post`/`wipe`/`update`). No token is required unless a Tier 4 command actually runs; then the missing token is reported as guidance rather than a fetch failure. There is still no silent fallback: a page missing from the files is not-found, never a surprise API call.
 
-There is **no silent cross-backend fallback** under `file`: a page the file index cannot find is reported not-found rather than quietly waking the API. Two accepted consequences: pages that exist only as references in Logseq (no file on disk) do not resolve, and the file parser handles the Markdown subset this graph uses (embeds, block refs, and macros may differ from API output; Org-mode graphs should stay on `api`).
+There is **no silent cross-backend fallback** under `file` (or for file-backed commands under `auto`): a page the file index cannot find is reported not-found rather than quietly waking the API. Two accepted consequences: pages that exist only as references in Logseq (no file on disk) do not resolve, and the file parser handles the Markdown subset this graph uses (embeds, block refs, and macros may differ from API output; Org-mode graphs should stay on `api`).
 
 Ensure `pwsh` and `deno` are installed.
 
-For the `api` backend, run Logseq in Developer Mode.  Flip it on under `Settings > Advanced`.  Then enable the local HTTP API via the button in the upper right. You must [set up a token](https://wiki.jamesravey.me/books/software-misc/page/logseq-http-api).  This setup and tooling transforms Logseq into a lightweight MCP server.  (Under `NT_BACKEND=file`, read workflows such as `nt about`/`nt expand` need none of this; Logseq is only visited to write or query.)
+For the `api` backend, run Logseq in Developer Mode.  Flip it on under `Settings > Advanced`.  Then enable the local HTTP API via the button in the upper right. You must [set up a token](https://wiki.jamesravey.me/books/software-misc/page/logseq-http-api).  This setup and tooling transforms Logseq into a lightweight MCP server.  (Under the default `auto`/`file` backends, read workflows such as `nt about`/`nt expand` need none of this; Logseq is only visited to write or query.)
 
 For UTF-8 inspection and cleanup with `nt dirty` and `nt clean`, see
 [Text hygiene](docs/text-hygiene.md).

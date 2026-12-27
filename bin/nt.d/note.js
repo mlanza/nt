@@ -43,12 +43,12 @@ function explain(message, cause){
 function tskConfig(path){
   function expandLogseq(logseq){
     const configLogseq = logseq ?? {};
-    const backend = NT_BACKEND ?? configLogseq.backend ?? "api";
+    const backend = NT_BACKEND ?? configLogseq.backend ?? "auto";
     if (!['file', 'api', 'auto'].includes(backend)) {
       throw new Guidance(`Invalid backend ${JSON.stringify(backend)}. Expected "file", "api", or "auto".`);
     }
     const token = LOGSEQ_API_SERVER_TOKEN ?? LOGSEQ_TOKEN ?? configLogseq.token ?? null;
-    if (!token && backend !== 'file') {
+    if (!token && backend === 'api') {
       throw new Guidance("The Logseq `token` must be set.");
     }
     const repo = (LOGSEQ_REPO ?? configLogseq.repo)?.replace("~", HOME);
@@ -118,11 +118,10 @@ function abort(error){
 const config = await loadConfig(NOTE_CONFIG).catch(abort);
 
 // Tier 1-3 commands use the file backend when this is true; Tier 4
-// (query/post/wipe/update) always needs the API. Flipping the default
-// to auto (specs/file-backend.md Step 6) changes only this predicate
-// and the default in expandLogseq.
+// (query/post/wipe/update) always needs the API and is reached only
+// under api/auto. Default backend is auto (expandLogseq).
 function useFileBackend(){
-  return config.logseq.backend === 'file';
+  return config.logseq.backend === 'file' || config.logseq.backend === 'auto';
 }
 
 function guidanceRequiresApi(command){
@@ -312,8 +311,7 @@ function tskIdentifyFile(given){
 }
 
 function tskIdentify(given){
-  // File backend frees identify(); 'auto' still behaves as 'api' until
-  // the parity flip (specs/file-backend.md, Step 6).
+  // File backend frees identify() (see useFileBackend).
   if (given && useFileBackend()) {
     return tskIdentifyFile(given);
   }
@@ -342,6 +340,9 @@ function tskLogseq(method, args){
     try {
       if (config.logseq.backend === 'file') {
         throw guidanceRequiresApi(method);
+      }
+      if (!config.logseq.token) {
+        throw new Guidance(`${method} requires the Logseq HTTP API token, which is not set. Set LOGSEQ_TOKEN (or [logseq] token) with NT_BACKEND=api/auto, or use NT_BACKEND=file for read workflows.`);
       }
       const payload = { method }
       if (args) {
