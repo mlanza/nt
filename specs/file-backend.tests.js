@@ -1,4 +1,4 @@
-import { buildIndex, identifyFromIndex, parsePropList } from '../bin/nt.d/libs/file-index.js';
+import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList } from '../bin/nt.d/libs/file-index.js';
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
 
 // Fixture graph in .work/, rebuilt per run. No Logseq API involved:
@@ -129,6 +129,24 @@ Deno.test('property-only child block keeps its raw line', () => {
 Deno.test('properties after a title heading still index (prerequisites/alias)', () => {
   equal(ident('HeadedAlias').name, 'Headed');
   equal(parsePropList(index.byName.get('headed').properties.prerequisites), ['Atomic']);
+});
+
+Deno.test('listPages splits regular/journal and excludes hidden', () => {
+  const regular = listPages(index, 'regular');
+  if (!regular.includes('Atomic') || regular.some(n => n.includes('Sunday'))) throw new Error(`regular wrong: ${regular}`);
+  equal(listPages(index, 'journal'), ['2026-12-06 Sunday']);
+  if (!listPages(index, 'all').includes('2026-12-06 Sunday')) throw new Error('all missing journal');
+  if (regular.some(n => n.startsWith('Secret'))) throw new Error('hidden leaked');
+});
+
+Deno.test('pagesWithProp matches any/all, case-sensitively', () => {
+  equal(pagesWithProp(index, 'tags', ['Programming'], 'any'), ['Atomic']);
+  equal(pagesWithProp(index, 'tags', ['programming'], 'any'), []);
+  equal(pagesWithProp(index, 'tags', ['AI', 'Skill'], 'all'), ['Coding']);
+  equal(pagesWithProp(index, 'tags', ['AI', 'Programming'], 'any'), ['Atomic', 'Coding']);
+  equal(pagesWithProp(index, 'alias', ['ADT'], 'any'), ['Abstract data type']);
+  equal(pagesWithProp(index, 'prerequisites', ['Validating Coding Work'], 'any'), ['Coding']);
+  equal(pagesWithProp(index, 'nosuchprop', ['x'], 'any'), []);
 });
 
 Deno.test('hidden paths are excluded from resolution', () => {

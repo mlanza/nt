@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { buildIndex, identifyFromIndex, parsePropList } from "./libs/file-index.js";
+import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList } from "./libs/file-index.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -822,6 +822,9 @@ function qryProps(prop, vals, mode = "any"){
       if (vals.length === 0) {
         throw new Error('At least one prop value is required');
       }
+      if (config.logseq.backend === 'file') {
+        return tskFileIndex().map(index => pagesWithProp(index, prop, vals, mode)).fork(reject, resolve);
+      }
       const conditions = vals.map(val => `[(contains? ?prop "${val}")]`).join(' ');
       const whereClause = mode === 'any' ? `(or ${conditions})` : conditions;
       return qry(`[:find (pull ?page [:block/original-name])
@@ -1002,6 +1005,9 @@ function demand(...whats){
 }
 
 function tskGetAllPages({type = "regular", limit = Infinity} = {}){
+  if (config.logseq.backend === 'file') {
+    return tskFileIndex().map(index => listPages(index, type)).map(take(limit));
+  }
   const filters = {"journal": item => !!item["journal?"], "regular": item => !item["journal?"]}
   const f = filters[type];
   const filter = f ? results => results.filter(f) : results => results;

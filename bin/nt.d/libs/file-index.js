@@ -229,4 +229,29 @@ function identifyFromIndex(index, given) {
   return { given, day, normalized, name, alias, path };
 }
 
-export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, parseAliases, parsePreamble, parsePropList };
+// Tier 3 listings. Order is index order (sorted file paths); the API
+// backend's Datalog order carries no meaning consumers rely on
+// (compositions sort). Fileless DB-only pages are absent by design.
+function listPages(index, type = 'regular') {
+  const entries = type === 'regular' ? index.entries.filter(e => e.journalDay === undefined)
+    : type === 'journal' ? index.entries.filter(e => e.journalDay !== undefined)
+    : index.entries;
+  return entries.map(e => e.originalName);
+}
+
+// Pages whose preamble property `prop` contains any/all of `vals`.
+// Matching is exact and case-sensitive, as in the Datalog contains?
+// over normalized property values; candidates are the raw value plus
+// its list tokens (wikilinks unbracketed).
+function pagesWithProp(index, prop, vals, mode = 'any') {
+  const key = prop.toLowerCase();
+  const hits = (entry) => {
+    const raw = entry.properties?.[key];
+    if (raw === undefined) return false;
+    const candidates = new Set([raw, ...parsePropList(raw)]);
+    return mode === 'any' ? vals.some(v => candidates.has(v)) : vals.every(v => candidates.has(v));
+  };
+  return index.entries.filter(hits).map(e => e.originalName);
+}
+
+export { buildIndex, identifyFromIndex, journalDayOf, journalOriginalName, listPages, pagesWithProp, parseAliases, parsePreamble, parsePropList };
