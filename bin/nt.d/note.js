@@ -6,6 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
+import { buildIndex, identifyFromIndex } from "./libs/file-index.js";
 
 const isWindows = Deno.build.os === "windows";
 
@@ -21,6 +22,7 @@ const LOGSEQ_REPO = Deno.env.get('LOGSEQ_REPO');
 const LOGSEQ_ENDPOINT = Deno.env.get('LOGSEQ_ENDPOINT');
 const LOGSEQ_API_SERVER_TOKEN = Deno.env.get('LOGSEQ_API_SERVER_TOKEN');
 const LOGSEQ_TOKEN = Deno.env.get('LOGSEQ_TOKEN');
+const NT_BACKEND = Deno.env.get('NT_BACKEND');
 
 class Guidance extends Error {
   constructor(message) {
@@ -41,8 +43,12 @@ function explain(message, cause){
 function tskConfig(path){
   function expandLogseq(logseq){
     const configLogseq = logseq ?? {};
+    const backend = NT_BACKEND ?? configLogseq.backend ?? "api";
+    if (!['file', 'api', 'auto'].includes(backend)) {
+      throw new Guidance(`Invalid backend ${JSON.stringify(backend)}. Expected "file", "api", or "auto".`);
+    }
     const token = LOGSEQ_API_SERVER_TOKEN ?? LOGSEQ_TOKEN ?? configLogseq.token ?? null;
-    if (!token) {
+    if (!token && backend !== 'file') {
       throw new Guidance("The Logseq `token` must be set.");
     }
     const repo = (LOGSEQ_REPO ?? configLogseq.repo)?.replace("~", HOME);
@@ -62,7 +68,7 @@ function tskConfig(path){
       const source = LOGSEQ_ENDPOINT != null ? 'LOGSEQ_ENDPOINT' : 'logseq.endpoint';
       throw new Guidance(`Invalid ${source}: ${JSON.stringify(endpoint)}. Expected an HTTP(S) URL, such as http://127.0.0.1:12315/api.`);
     }
-    return {...configLogseq, endpoint, token, repo};
+    return {...configLogseq, endpoint, token, repo, backend};
   }
   function expandConfig(config){
     const logseq = expandLogseq(config?.logseq ?? {});
@@ -277,7 +283,24 @@ function tskGetJournalPage(datestamp){
 
 const getJournalPage = comp(promise, tskGetJournalPage);
 
+let fileIndexPromise;
+function tskIdentifyFile(given){
+  return new Task(async function(reject, resolve){
+    try {
+      fileIndexPromise ??= buildIndex(config.logseq.repo);
+      resolve(identifyFromIndex(await fileIndexPromise, given));
+    } catch (ex) {
+      reject(ex);
+    }
+  });
+}
+
 function tskIdentify(given){
+  // File backend frees identify(); 'auto' still behaves as 'api' until
+  // the parity flip (specs/file-backend.md, Step 6).
+  if (given && config.logseq.backend === 'file') {
+    return tskIdentifyFile(given);
+  }
   return given ? new Task(async function(reject, resolve){
     try {
       const journal = given.match(/(\d{4})-?(\d{2})-?(\d{2})(?!\d)/);

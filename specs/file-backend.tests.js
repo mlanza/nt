@@ -1,0 +1,89 @@
+import { buildIndex, identifyFromIndex } from '../bin/nt.d/libs/file-index.js';
+
+// Fixture graph in .work/, rebuilt per run. No Logseq API involved:
+// these expectations mirror `nt ident` output recorded against the
+// API backend on the real graph (see specs/file-backend.md).
+const repo = '.work/file-backend-fixture';
+
+async function fixture() {
+  await Deno.remove(repo, { recursive: true }).catch(() => null);
+  const write = async (rel, text) => {
+    const path = `${repo}/${rel}`;
+    await Deno.mkdir(path.split('/').slice(0, -1).join('/'), { recursive: true });
+    await Deno.writeTextFile(path, text);
+  };
+  await write('logseq/config.edn', '{:hidden ["/Secret"]}');
+  await write('pages/Atomic.md', 'tags:: Programming\n\n- body\n');
+  await write('pages/Abstract Data Type.md', 'alias:: ADT\ntitle:: Abstract data type\n\n- body\n');
+  await write('pages/Hat%2FProducer.md', '- body\n');
+  await write('pages/33 Series%3A A Man %26 His Design.md', '- body\n');
+  await write('pages/Transformer.md', 'alias:: [[Faux command]], plain alias\n\n- body\n');
+  await write('pages/Secret%2FHidden.md', '- not resolvable\n');
+  await write('journals/2026_12_06.md', '- journal body\n');
+  return await buildIndex(repo);
+}
+
+const index = await fixture();
+const pages = `${repo}/pages`;
+const journals = `${repo}/journals`;
+const ident = (given) => identifyFromIndex(index, given);
+
+function equal(actual, expected) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a !== e) throw new Error(`Expected ${e}, got ${a}`);
+}
+
+Deno.test('plain page resolves to filename casing', () => {
+  equal(ident('Atomic'), { given: 'Atomic', normalized: 'Atomic', name: 'Atomic', path: `${pages}/Atomic.md` });
+  equal(ident('atomic'), { given: 'atomic', normalized: 'Atomic', name: 'Atomic', path: `${pages}/Atomic.md` });
+});
+
+Deno.test('namespace and encoded filenames decode to names', () => {
+  equal(ident('hat/producer').path, `${pages}/Hat%2FProducer.md`);
+  equal(ident('Hat/Producer').normalized, 'Hat/Producer');
+  equal(ident('33 Series: A Man & His Design').path, `${pages}/33 Series%3A A Man %26 His Design.md`);
+});
+
+Deno.test('alias given reports declared alias casing and target title', () => {
+  equal(ident('ADT'), {
+    given: 'ADT', normalized: 'ADT', name: 'Abstract data type',
+    alias: 'Abstract data type', path: `${pages}/Abstract Data Type.md`,
+  });
+  equal(ident('adt').normalized, 'ADT');
+  equal(ident('faux command').name, 'Transformer');
+});
+
+Deno.test('canonical name follows title:: casing, no alias', () => {
+  equal(ident('Abstract Data Type'), {
+    given: 'Abstract Data Type', normalized: 'Abstract data type',
+    name: 'Abstract data type', path: `${pages}/Abstract Data Type.md`,
+  });
+});
+
+Deno.test('existing journal carries weekday and day', () => {
+  equal(ident('2026-12-06'), {
+    given: '2026-12-06', day: 20261206, normalized: '2026-12-06 Sunday',
+    name: '2026-12-06 Sunday', path: `${journals}/2026_12_06.md`,
+  });
+  equal(ident('20261206').normalized, '2026-12-06 Sunday');
+});
+
+Deno.test('absent journal date keeps given name and journal path', () => {
+  equal(ident('2026-12-03'), {
+    given: '2026-12-03', day: 20261203, normalized: null,
+    name: '2026-12-03', alias: null, path: `${journals}/2026_12_03.md`,
+  });
+  equal(ident('20261203').path, `${journals}/2026_12_03.md`);
+});
+
+Deno.test('missing page is not-found by construction', () => {
+  equal(ident('NoSuchPageXYZ'), {
+    given: 'NoSuchPageXYZ', day: false, normalized: null,
+    name: 'NoSuchPageXYZ', alias: null, path: `${pages}/NoSuchPageXYZ.md`,
+  });
+});
+
+Deno.test('hidden paths are excluded from resolution', () => {
+  equal(ident('Secret/Hidden').normalized, null);
+  equal(ident('Secret/Hidden').path, `${pages}/Secret%2FHidden.md`);
+});

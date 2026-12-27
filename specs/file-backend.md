@@ -226,6 +226,19 @@ in the config file. Resolution rules:
   not-found by the file backend, full stop. Silent fallback would
   resurrect the dependency exactly when the user is trying to avoid it.
 
+## Tasks
+
+- DONE [#B] Add file-backend identify tests against a fixture graph with a dead endpoint
+- DONE [#B] Implement filename index in `bin/nt.d/libs/file-index.js`
+- DONE [#B] Wire `NT_BACKEND=file` into `identify()` and make the Logseq token optional under the file backend
+- DONE [#B] Verify `name`/`path`/`ident` parity on the corpus with the endpoint dead
+- DOING [#B] Checkpoint Step 1 as a single-purpose save
+- TODO Fix preamble round-trip in `logseq-page.js` with a round-trip test
+- TODO File-backed `prereq` and `props` from the preamble
+- TODO File-backed filtered `page` and `--hierarchy` from the index
+- TODO Whole-graph index for `pages tags has alias backlinks search section`
+- TODO Flip the default backend to `auto` and update README Getting Started
+
 ## Work plan, in baby steps
 
 Each step lands behind `NT_BACKEND`, leaves `api` behavior untouched,
