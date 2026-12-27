@@ -228,10 +228,8 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] File-backed `backlinks` from a direct-reference scan
-- DONE [#B] File-backed `search` as substring over page contents
-- DONE [#B] Verify `section` rides along (page + tags + props), checkpoint Step 5b
-- DOING [#B] Checkpoint Step 5b as a single-purpose save
+- DONE [#B] Tier 4 guidance errors under the file backend (`query`/`post`/`wipe`/`update`)
+- DOING [#B] Verify Tier 4 guidance + API regression, checkpoint Step 6a
 - TODO Flip the default backend to `auto` (README Getting Started already documents `NT_BACKEND`)
 
 ## Work plan, in baby steps

@@ -117,6 +117,18 @@ function abort(error){
 
 const config = await loadConfig(NOTE_CONFIG).catch(abort);
 
+// Tier 1-3 commands use the file backend when this is true; Tier 4
+// (query/post/wipe/update) always needs the API. Flipping the default
+// to auto (specs/file-backend.md Step 6) changes only this predicate
+// and the default in expandLogseq.
+function useFileBackend(){
+  return config.logseq.backend === 'file';
+}
+
+function guidanceRequiresApi(command){
+  return new Guidance(`${command} requires the Logseq HTTP API, but NT_BACKEND=${config.logseq.backend} is in effect. Re-run with NT_BACKEND=api or NT_BACKEND=auto (Logseq open, Developer Mode, token set).`);
+}
+
 function take(n){
   return n == null ? xs => xs : function(xs){
     return xs.slice(0, n);
@@ -302,7 +314,7 @@ function tskIdentifyFile(given){
 function tskIdentify(given){
   // File backend frees identify(); 'auto' still behaves as 'api' until
   // the parity flip (specs/file-backend.md, Step 6).
-  if (given && config.logseq.backend === 'file') {
+  if (given && useFileBackend()) {
     return tskIdentifyFile(given);
   }
   return given ? new Task(async function(reject, resolve){
@@ -328,6 +340,9 @@ const identify = comp(promise, tskIdentify);
 function tskLogseq(method, args){
   return new Task(async function(reject, resolve){
     try {
+      if (config.logseq.backend === 'file') {
+        throw guidanceRequiresApi(method);
+      }
       const payload = { method }
       if (args) {
         payload.args = args
@@ -398,7 +413,7 @@ function tskPrerequisites(name){
       seen.add(name);
       result.push(name);                   // keep "first name comes up top" order
 
-      const prereqs = config.logseq.backend === 'file'
+      const prereqs = useFileBackend()
         ? await promise(qryPrerequisitesFile(name))
         : await promise(qryPrerequisites(name));
       for (const prereqName of prereqs) {
@@ -691,7 +706,7 @@ function tskGetPage(given, options) {
         return;
       }
 
-      if (config.logseq.backend === 'file') {
+      if (useFileBackend()) {
         const found = await exists(path);
         if (!found) {
           resolve(null);
@@ -722,7 +737,7 @@ function page(options){
       chain(Task.juxt(Task.of, name => tskGetPage(name, options))).
       chain(([name, content]) => {
         if (!options.hierarchy || options.format !== 'md' || content == null) return Task.of([name, content]);
-        if (config.logseq.backend === 'file') {
+        if (useFileBackend()) {
           return tskFileIndex().map(index => {
             const names = index.entries.map(entry => entry.originalName);
             const descriptions = Object.fromEntries(index.entries.map(entry => [
@@ -759,7 +774,7 @@ function ident(){
 }
 
 function search(term){
-  if (config.logseq.backend === 'file') {
+  if (useFileBackend()) {
     return tskFileIndex().chain(index => new Task(async function(reject, resolve){
       try { resolve(await searchPages(index, term)); } catch (ex) { reject(ex); }
     }));
@@ -827,7 +842,7 @@ function qryProps(prop, vals, mode = "any"){
       if (vals.length === 0) {
         throw new Error('At least one prop value is required');
       }
-      if (config.logseq.backend === 'file') {
+      if (useFileBackend()) {
         return tskFileIndex().map(index => pagesWithProp(index, prop, vals, mode)).fork(reject, resolve);
       }
       const conditions = vals.map(val => `[(contains? ?prop "${val}")]`).join(' ');
@@ -866,7 +881,7 @@ function qryBacklinks(name, limit = Infinity){
         throw new Error('Page name is required');
       }
 
-      if (config.logseq.backend === 'file') {
+      if (useFileBackend()) {
         const ids = await identify(name);
         const index = await promise(tskFileIndex());
         const names = await scanReferences(index, [name, ids.normalized, ids.name, ids.alias]);
@@ -913,6 +928,7 @@ function backlinks(options){
 
 function query(options){
   return function(query, ...args){
+    if (config.logseq.backend === 'file') return Task.rejected(guidanceRequiresApi('query'));
     return qryWith(options.simple ? 'logseq.DB.q' : 'logseq.DB.datascriptQuery', query, ...args)
       .map(take(options.limit))
       .map(results => options.flatten && !options.simple ? results.flat() : results);
@@ -1006,7 +1022,7 @@ function fmtBody({heading, format, vacant}){
 function props(options){
   return function(given, ...properties){
     return given ? tskNamed(given).
-      chain(Task.juxt(Task.of, config.logseq.backend === 'file' ? qryPageFile : qryPage)).
+      chain(Task.juxt(Task.of, useFileBackend() ? qryPageFile : qryPage)).
       map(fmtProps(options, properties)).
       map(fmtBody(options)) : Task.of(null);
   }
@@ -1018,7 +1034,7 @@ function demand(...whats){
 }
 
 function tskGetAllPages({type = "regular", limit = Infinity} = {}){
-  if (config.logseq.backend === 'file') {
+  if (useFileBackend()) {
     return tskFileIndex().map(index => listPages(index, type)).map(take(limit));
   }
   const filters = {"journal": item => !!item["journal?"], "regular": item => !item["journal?"]}
@@ -1032,6 +1048,7 @@ function tskGetAllPages({type = "regular", limit = Infinity} = {}){
 
 async function wipe(options, pageName){
   try {
+    if (config.logseq.backend === 'file') throw guidanceRequiresApi('wipe');
     const result = await wipeCommand(pageName, options);
 
     if (result.alreadyEmpty) {
@@ -1081,6 +1098,10 @@ async function write(options, given) {
 }
 
 async function update(options, name){
+  if (config.logseq.backend === 'file') {
+    abort(guidanceRequiresApi('post/update'));
+    return;
+  }
   const prependMode = options.prepend || false;
   const overwriteMode = options.overwrite || false;
   const logger = getLogger(options.debug || false);
