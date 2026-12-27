@@ -48,13 +48,18 @@ function journalOriginalName(day) {
   return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${weekday}`;
 }
 
-// Leading `key:: value` lines only; stops at the first block/heading line.
+// Leading `key:: value` lines only; stops at the first block line.
+// A single leading `# Title` heading is skipped, matching the
+// parser's header-property handling, so props after a title count.
 // Returns a Map of lowercase key -> raw value (last wins, as in Logseq).
 function parsePreamble(text) {
   const props = new Map();
+  let seenContent = false;
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+    if (!seenContent && trimmed.startsWith('# ')) { seenContent = true; continue; }
+    seenContent = true;
     const m = trimmed.match(/^([A-Za-z0-9_-]+)::\s?(.*)$/);
     if (!m || trimmed.startsWith('- ')) break;
     props.set(m[1].toLowerCase(), m[2].trim());

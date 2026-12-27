@@ -26,8 +26,12 @@ function selectBlock(block, keep, fixed, withProps = false) {
     : block.properties;
 
   const line = content.split("\n")?.[0]; //matching happens against first line only
+  // A properties-only preamble block has no first line to match; it is
+  // kept as a whole (the API tree carries those lines as content,
+  // which the fixed props pattern keeps).
+  const preambleOnly = !block.content && block.properties && Object.keys(block.properties).length > 0;
   // Test content with and without marker to catch both cases
-  const kept = fixed(line) || keep(line) || block.preBlock ||
+  const kept = fixed(line) || keep(line) || block.preBlock || preambleOnly ||
     (withProps && properties && Object.keys(properties).length > 0);
 
   if (!kept) {
@@ -51,12 +55,16 @@ function selectBlock(block, keep, fixed, withProps = false) {
   }
 
   // Keep this block (it doesn't match any patterns)
-  return {
+  const result = {
     ...block,
     content,
     properties,
     children: filteredChildren
   };
+  // With props filtering, properties were just filtered; raw lines
+  // would resurrect the removed ones, so fall back to formatted output.
+  if (withProps) delete result.preambleLines;
+  return result;
 }
 
 class Parser {
@@ -227,9 +235,16 @@ class Parser {
     }
 
     // Extract any inline properties from the content itself
+    const beforeExtraction = finalContent;
     const { properties: inlineProperties, cleanContent } = this.extractProperties(finalContent);
     Object.assign(allProperties, inlineProperties);
     finalContent = cleanContent;
+    // A block that is only a property line (e.g. a child "- id:: <uuid>"
+    // with hanging content after it): keep the raw line as content,
+    // mirroring the API tree, instead of losing it to extraction.
+    if (!finalContent.trim() && Object.keys(inlineProperties).length > 0) {
+      finalContent = beforeExtraction;
+    }
 
     // Handle collapsed:: true property
     if (allProperties.collapsed === 'true') {
@@ -283,6 +298,14 @@ class Parser {
     }
 
     Object.assign(this.state.currentBlock.properties, this.formatProperties(properties));
+    // Keep the raw line in content too, mirroring the API blocks tree
+    // (where id:: etc. ride in content). Stringifier suppresses
+    // collapsed:: lines; other hanging properties (id::) survive.
+    if (this.state.currentBlock.content) {
+      this.state.currentBlock.content += '\n' + propertyContent.trim();
+    } else {
+      this.state.currentBlock.content = propertyContent.trim();
+    }
   }
 
   appendContentToCurrentBlock(content) {
@@ -394,7 +417,10 @@ class Parser {
     if (Object.keys(this.state.pageProperties).length > 0) {
       const pagePropertyBlock = {
         content: "",
-        properties: this.formatProperties(this.state.pageProperties)
+        properties: this.formatProperties(this.state.pageProperties),
+        // Raw "key:: value" lines: formatProperties strips [[brackets]]
+        // from array values, which stringify would otherwise lose.
+        preambleLines: Object.entries(this.state.pageProperties).map(([k, v]) => `${k}:: ${v}`)
       };
       this.state.rootBlocks.unshift(pagePropertyBlock);
     }
@@ -421,7 +447,7 @@ class Stringifier {
     let lastBlock = null;
 
     blocks.forEach(function(block) {
-      const { content, children, properties, preBlock } = block;
+      const { content, children, properties, preBlock, preambleLines } = block;
 
       // Handle properties blocks (preBlock with properties or blocks with only properties)
       // Only add blank line for header properties (preBlock), not database properties
@@ -457,7 +483,9 @@ class Stringifier {
         // empty content. Emit values as written (arrays re-wikify items
         // containing spaces); scalars stay raw so [[refs]] and titles
         // are not double-wrapped.
-        for (const [key, value] of Object.entries(properties)) {
+        if (Array.isArray(preambleLines)) {
+          for (const line of preambleLines) lines.push(`${indent}${line}`);
+        } else for (const [key, value] of Object.entries(properties)) {
           if (Array.isArray(value)) {
             const formattedValue = value.map(item =>
               item.includes(' ') ? `[[${item}]]` : item
@@ -530,6 +558,12 @@ class LogseqPage {
     const humanOnly = human ? patterns : null;
     const keep = keeping(agentLess || less, filter, false) || keeping(humanOnly || only, filter, true);
     return { keep, fixed, withProps: options.withProps === true };
+  }
+
+  static selectBlocks(blocks, keep = null, fixed = null, withProps = false) {
+    return keep ? blocks
+      .map(block => selectBlock(block, keep, fixed || (() => false), withProps))
+      .filter(block => block !== null) : blocks;
   }
 
   static stringify(blocks, keep = null, fixed = null, withProps = false) {

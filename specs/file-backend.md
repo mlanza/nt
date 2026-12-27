@@ -228,10 +228,10 @@ in the config file. Resolution rules:
 
 ## Tasks
 
-- DONE [#B] Carry raw preamble properties on index entries and parse property lists
-- DONE [#B] File-backed `prereq` from the preamble, parity vs API on the corpus
-- DONE [#B] File-backed `props` from the preamble, parity vs API on the corpus
-- DOING [#B] Checkpoint Step 3 as a single-purpose save
+- DONE [#B] File-backed filtered `page` (parse + existing selectBlock filters)
+- DONE [#B] File-backed `--hierarchy` from the index and description preambles
+- DONE [#B] Verify `nt about` cold with dead endpoint vs API output
+- DOING [#B] Checkpoint Step 4 as a single-purpose save
 - TODO File-backed `prereq` and `props` from the preamble
 - TODO File-backed filtered `page` and `--hierarchy` from the index
 - TODO Whole-graph index for `pages tags has alias backlinks search section`
@@ -290,6 +290,13 @@ and assert that no fetch is attempted (dead endpoint as the fixture).
   which includes refs inherited from ancestors and namespace/tag
   refs. The file versions are substring and direct-reference scans.
   Good enough for navigation; not identical. Say so in `--help`.
+- **Bare `prerequisites::` scalars.** A bracketed list (`[[A]], [[B]]`)
+  is the norm and behaves identically on both backends. A bare scalar
+  (`prerequisites:: Skill`) differs: Logseq returns it as a plain
+  string and the API traversal iterates it character by character
+  (`S`, `k`, `i`, `l` — where `l` even resolves via alias to an
+  unrelated page). The file backend treats it as one page name, which
+  is the author's intent.
 - **Parser fidelity.** `logseq-page.js` handles the Markdown subset
   this graph uses. Embeds (`![[…]]`), block refs (`((uuid))`),
   macros (`{{…}}`), and Org-mode graphs are out of scope for the

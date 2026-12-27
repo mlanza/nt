@@ -691,6 +691,20 @@ function tskGetPage(given, options) {
         return;
       }
 
+      if (config.logseq.backend === 'file') {
+        const found = await exists(path);
+        if (!found) {
+          resolve(null);
+          return;
+        }
+        const parsed = LogseqPage.parse(await Deno.readTextFile(path));
+        const content = options.format === 'md'
+          ? LogseqPage.stringify(parsed, keep, fixed, withProps)
+          : LogseqPage.selectBlocks(parsed, keep, fixed, withProps);
+        resolve(content);
+        return;
+      }
+
       const blocks = (await callLogseq('logseq.Editor.getPageBlocksTree', [name])) || [];
       const content = options.format === "md" ? LogseqPage.stringify(blocks, keep, fixed, withProps) : blocks;
 
@@ -708,6 +722,16 @@ function page(options){
       chain(Task.juxt(Task.of, name => tskGetPage(name, options))).
       chain(([name, content]) => {
         if (!options.hierarchy || options.format !== 'md' || content == null) return Task.of([name, content]);
+        if (config.logseq.backend === 'file') {
+          return tskFileIndex().map(index => {
+            const names = index.entries.map(entry => entry.originalName);
+            const descriptions = Object.fromEntries(index.entries.map(entry => [
+              entry.originalName.toLowerCase(), entry.properties.description
+            ]));
+            const hierarchy = renderHierarchy(name, names, descriptions);
+            return [name, hierarchy ? `${content}\n\n${hierarchy}` : content];
+          });
+        }
         return qry('[:find (pull ?p [:block/original-name :block/properties-text-values]) :where [?p :block/name]]')
           .map(results => {
             const pages = results.map(([p]) => p).filter(p => p['original-name']);

@@ -21,6 +21,7 @@ async function fixture() {
   await write('pages/Transformer.md', 'alias:: [[Faux command]], plain alias\n\n- body\n');
   await write('pages/Coding.md', 'tags:: AI, Skill, [[Shell]]\nprerequisites:: [[Validating Coding Work]], plain prereq\ndescription:: Use when developing or debugging a program or an app.\n\n- body\n');
   await write('pages/Secret%2FHidden.md', '- not resolvable\n');
+  await write('pages/Headed.md', '# Headed\nprerequisites:: [[Atomic]]\nalias:: HeadedAlias\n\n- body\n');
   await write('journals/2026_12_06.md', '- journal body\n');
   return await buildIndex(repo);
 }
@@ -94,21 +95,19 @@ Deno.test('preamble survives a parse/stringify round-trip', () => {
     '',
     '- TODO Prioritize completing [[PFMM]]',
     '  collapsed:: true',
+    '- subject rule',
+    '  id:: abc-123',
+    '  > quoted hanging content',
     '- plain body line',
     '',
   ].join('\n');
   const out = LogseqPage.stringify(LogseqPage.parse(text));
-  // Scalar preamble lines round-trip exactly. tags:: items are stored
-  // bracket-stripped by the parser, so [[FCIS]] returns as bare FCIS;
-  // assert the property survives with all three values instead.
-  for (const line of text.trim().split('\n').filter(l => l && !l.startsWith('-') && !l.startsWith(' ') && !l.startsWith('tags::'))) {
+  for (const line of text.trim().split('\n').filter(l => l && !l.startsWith('-') && !l.startsWith(' '))) {
     if (!out.split('\n').includes(line)) throw new Error(`preamble line lost: ${line}\n--- output ---\n${out}`);
   }
-  const tags = out.split('\n').find(l => l.startsWith('tags::')) ?? '';
-  if (!['Programming', '[[Wholemeal programming]]', 'FCIS'].every(v => tags.includes(v))) {
-    throw new Error(`tags preamble degraded: ${tags}\n--- output ---\n${out}`);
-  }
   if (!out.includes('- TODO Prioritize completing [[PFMM]]')) throw new Error(`body lost:\n${out}`);
+  if (!out.includes('id:: abc-123')) throw new Error(`hanging property lost:\n${out}`);
+  if (out.includes('collapsed::')) throw new Error(`collapsed should stay suppressed:\n${out}`);
   if (!out.startsWith('tags::')) throw new Error(`preamble not first:\n${out}`);
 });
 
@@ -119,6 +118,17 @@ Deno.test('index entries carry raw preamble properties', () => {
   equal(parsePropList('[[Hello, World]], plain'), ['Hello, World', 'plain']);
   equal(parsePropList('[[Elephant]], [[Committing Changes]], bare'), ['Elephant', 'Committing Changes', 'bare']);
   equal(parsePropList(undefined), []);
+});
+
+Deno.test('property-only child block keeps its raw line', () => {
+  const out = LogseqPage.stringify(LogseqPage.parse('- parent\n\t- id:: abc-123\n\t  > quoted\n'));
+  if (!out.includes('id:: abc-123')) throw new Error(`id line lost:\n${out}`);
+  if (!out.includes('> quoted')) throw new Error(`hanging content lost:\n${out}`);
+});
+
+Deno.test('properties after a title heading still index (prerequisites/alias)', () => {
+  equal(ident('HeadedAlias').name, 'Headed');
+  equal(parsePropList(index.byName.get('headed').properties.prerequisites), ['Atomic']);
 });
 
 Deno.test('hidden paths are excluded from resolution', () => {
