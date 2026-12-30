@@ -8,16 +8,10 @@ import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
-const isWindows = Deno.build.os === "windows";
-
-const orientSlashes = isWindows ? function (path) {
-  return path ? path.replaceAll("/", "\\") : null;
-} : function (path) {
-  return path ? path.replaceAll("\\", "/") : null;
-}
+import { join, normalize } from "./libs/fs-path.js";
 
 const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
-const NOTE_CONFIG = orientSlashes(Deno.env.get("NOTE_CONFIG") ?? `${HOME}/.config/nt/config.toml`);
+const NOTE_CONFIG = normalize(Deno.env.get("NOTE_CONFIG") ?? join(HOME, '.config', 'nt', 'config.toml'));
 const LOGSEQ_REPO = Deno.env.get('LOGSEQ_REPO');
 const LOGSEQ_ENDPOINT = Deno.env.get('LOGSEQ_ENDPOINT');
 const LOGSEQ_API_SERVER_TOKEN = Deno.env.get('LOGSEQ_API_SERVER_TOKEN');
@@ -51,7 +45,8 @@ function tskConfig(path){
     if (!token && backend === 'api') {
       throw new Guidance("The Logseq `token` must be set.");
     }
-    const repo = (LOGSEQ_REPO ?? configLogseq.repo)?.replace("~", HOME);
+    const configuredRepo = (LOGSEQ_REPO ?? configLogseq.repo)?.replace("~", HOME);
+    const repo = configuredRepo ? normalize(configuredRepo) : configuredRepo;
     if (!repo) {
       throw new Guidance("The Logseq `repo` must be set.");
     }
@@ -278,7 +273,7 @@ async function getFilePath(day, name){
   } catch {
     const where = day ? "journals" : "pages";
     const normalized = day ? formatYYYYMMDD(day) : encode(name.trim());
-    return `${config.logseq.repo}/${where}/${normalized}.md`;
+    return join(config.logseq.repo, where, `${normalized}.md`);
   }
 }
 
@@ -386,7 +381,7 @@ function tskPath(name){
   return name ?  tskLogseq('logseq.Editor.getPage', [name]).chain(function(result){
     const id = result?.file?.id;
     return id ? qry("[:find (pull ?fid [:file/path :file/name]) :in $ ?fid]", id) : Task.rejected(new Error(`Cannot find file id for "${name}".`));
-  }).map((result) => result?.[0]?.[0]?.path).map(file => `${config.logseq.repo}/${file}`).map(orientSlashes) : Task.of(null);
+  }).map((result) => result?.[0]?.[0]?.path).map(file => join(config.logseq.repo, file)) : Task.of(null);
 }
 
 function qryPrerequisites(name){

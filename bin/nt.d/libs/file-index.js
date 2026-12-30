@@ -5,6 +5,8 @@
 // specs/file-backend.md); preamble reads here are limited to the
 // leading property lines (title::/alias::), never block content.
 
+import { join, basename } from "./fs-path.js";
+
 function decodeFilename(file) {
   const base = file.replace(/\.md$/i, '');
   try {
@@ -103,7 +105,7 @@ async function listMd(dir) {
     return files;
   }
   for await (const entry of entries) {
-    const path = `${dir}/${entry.name}`;
+    const path = join(dir, entry.name);
     if (entry.isDirectory) {
       files.push(...await listMd(path));
     } else if (entry.isFile && /\.md$/i.test(entry.name)) {
@@ -117,7 +119,7 @@ async function listMd(dir) {
 // resolution, matching what Logseq shows (e.g. "/projects").
 async function readHiddenPaths(repo) {
   try {
-    const text = await Deno.readTextFile(`${repo}/logseq/config.edn`);
+    const text = await Deno.readTextFile(join(repo, 'logseq', 'config.edn'));
     const m = text.match(/:hidden\s*\[([^\]]*)\]/);
     if (!m) return [];
     return [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1].replace(/^\/+/, '').toLowerCase());
@@ -142,8 +144,8 @@ async function buildIndex(repo) {
     if (!byName.has(k)) byName.set(k, entry);
   };
 
-  for (const path of await listMd(`${repo}/pages`)) {
-    const file = path.split('/').pop();
+  for (const path of await listMd(join(repo, 'pages'))) {
+    const file = basename(path);
     const filenameName = decodeFilename(file);
     if (isHidden(filenameName, hidden)) continue;
     let preamble = new Map();
@@ -169,8 +171,8 @@ async function buildIndex(repo) {
     }
   }
 
-  for (const path of await listMd(`${repo}/journals`)) {
-    const file = path.split('/').pop();
+  for (const path of await listMd(join(repo, 'journals'))) {
+    const file = basename(path);
     const day = journalDayOf(file);
     if (day == null) continue;
     const entry = {
@@ -221,9 +223,9 @@ function identifyFromIndex(index, given) {
   if (found) {
     path = found.path;
   } else if (day) {
-    path = `${repo}/journals/${formatYYYYMMDD(day)}.md`;
+    path = join(repo, 'journals', `${formatYYYYMMDD(day)}.md`);
   } else {
-    path = `${repo}/pages/${encodePathSegment(name.trim())}.md`;
+    path = join(repo, 'pages', `${encodePathSegment(name.trim())}.md`);
   }
 
   return { given, day, normalized, name, alias, path };

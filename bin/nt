@@ -1,5 +1,9 @@
 #!/usr/bin/env -S deno run --allow-run --allow-read --allow-env
 import "https://deno.land/x/dotenv/load.ts";
+import { join } from "./nt.d/libs/fs-path.js";
+
+const scriptDir = import.meta.dirname;
+if (!scriptDir) throw new Error("nt must run from a local filesystem path.");
 
 const [sub, ...rest] = Deno.args;
 
@@ -9,7 +13,7 @@ if ((rest.includes('--help') || rest.includes('-h')) && !['clean', 'dirty'].incl
   
   // For help, we need to call the note.js with the subcommand name as first argument
   const helpCmd = new Deno.Command("deno", {
-    args: ["run", "--allow-all", `${import.meta.dirname}/nt.d/note.js`, subcmdName, "--help"],
+    args: ["run", "--allow-all", join(scriptDir, 'nt.d', 'note.js'), subcmdName, "--help"],
     stdout: "inherit",
     stderr: "inherit"
   });
@@ -20,9 +24,9 @@ if ((rest.includes('--help') || rest.includes('-h')) && !['clean', 'dirty'].incl
 let subcmd = sub || "note"; // Default to "note"
 let finalArgs = rest;
 
-const psPath = `${import.meta.dirname}/nt.d/${subcmd}.ps1`;
-const jsPath = `${import.meta.dirname}/nt.d/${subcmd}.js`;
-const shPath = `${import.meta.dirname}/nt.d/${subcmd}.sh`;
+const psPath = join(scriptDir, 'nt.d', `${subcmd}.ps1`);
+const jsPath = join(scriptDir, 'nt.d', `${subcmd}.js`);
+const shPath = join(scriptDir, 'nt.d', `${subcmd}.sh`);
 
 let command;
 let commandArgs;
@@ -60,7 +64,7 @@ if (psExists) {
   commandArgs = [shPath, ...finalArgs];
 } else {
   // Fallback to notes.js if no matching script found
-  const fallbackNotesPath = `${import.meta.dirname}/nt.d/note.js`;
+  const fallbackNotesPath = join(scriptDir, 'nt.d', 'note.js');
   command = "deno";
   // Pass the original subcmd as an argument to notes.js for catch-all behavior
   commandArgs = ["run", "--allow-all", fallbackNotesPath, sub, ...rest];

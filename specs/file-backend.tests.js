@@ -1,5 +1,6 @@
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, referencesOf, scanReferences, searchPages } from '../bin/nt.d/libs/file-index.js';
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
+import { join, dirname, normalize, sep } from 'node:path';
 
 // Fixture graph in .work/, rebuilt per run. No Logseq API involved:
 // these expectations mirror `nt ident` output recorded against the
@@ -9,8 +10,8 @@ const repo = '.work/file-backend-fixture';
 async function fixture() {
   await Deno.remove(repo, { recursive: true }).catch(() => null);
   const write = async (rel, text) => {
-    const path = `${repo}/${rel}`;
-    await Deno.mkdir(path.split('/').slice(0, -1).join('/'), { recursive: true });
+    const path = join(repo, rel);
+    await Deno.mkdir(dirname(path), { recursive: true });
     await Deno.writeTextFile(path, text);
   };
   await write('logseq/config.edn', '{:hidden ["/Secret"]}');
@@ -33,9 +34,22 @@ const journals = `${repo}/journals`;
 const ident = (given) => identifyFromIndex(index, given);
 
 function equal(actual, expected) {
+  // Existing recorded API expectations use forward slashes; compare native paths.
+  if (typeof expected === 'string' && /\.md$/.test(expected)) expected = normalize(expected);
+  if (expected?.path) expected = { ...expected, path: normalize(expected.path) };
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
   if (a !== e) throw new Error(`Expected ${e}, got ${a}`);
 }
+
+Deno.test('filesystem paths are native for existing and missing pages and journals', async () => {
+  const nativeIndex = await buildIndex(normalize(repo) + sep);
+  for (const given of ['Atomic', 'NoSuchPageXYZ', '2026-12-06', '2026-12-03']) {
+    const path = identifyFromIndex(nativeIndex, given).path;
+    if (path !== normalize(path)) throw new Error(`Non-native path: ${path}`);
+    equal(path, ident(given).path);
+  }
+  equal(ident('hat/producer').name, 'Hat/Producer');
+});
 
 Deno.test('plain page resolves to filename casing', () => {
   equal(ident('Atomic'), { given: 'Atomic', normalized: 'Atomic', name: 'Atomic', path: `${pages}/Atomic.md` });
