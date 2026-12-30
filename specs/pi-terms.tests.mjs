@@ -80,28 +80,33 @@ test("Pi requests wide seeded about with rcfiles", async () => {
   }
 });
 
-test("terms reuses identical bootstrap content without repeating the page", async () => {
+test("terms returns notebook content on every lookup despite identical bootstrap history", async () => {
   const f = await fixture({ result: { code: 0, stdout: "You\n\n# You\nExisting instructions", stderr: "" } });
   await f.start();
-  const result = await f.lookup(["You"]);
-  assert.equal(result.details.reusedBootstrap, true);
-  assert.match(result.content[0].text, /Already in startup context: You/);
-  assert.doesNotMatch(result.content[0].text, /Existing instructions/);
+  for (let lookup = 0; lookup < 2; lookup++) {
+    const result = await f.lookup(["You"]);
+    assert.deepEqual(result.details, { terms: ["You"], exitCode: 0 });
+    assert.match(result.content[0].text, /# You\nExisting instructions/);
+    assert.doesNotMatch(result.content[0].text, /Already in startup context/);
+    assert.equal(result.isError, false);
+  }
+  assert.equal(f.executions.length, 3);
   assert.equal(f.messages.length, 1);
 });
 
-test("terms does not reuse different content, errors, or another session's preload", async () => {
+test("terms returns content and errors regardless of bootstrap history or session", async () => {
   for (const existing of ["✅ Different content", "❌ You"]) {
     const f = await fixture({ entries: [{ type: "custom_message", customType: "nt-about-bootstrap", content: existing, display: true }], result: { code: 0, stdout: "You", stderr: "" } });
-    assert.notEqual((await f.lookup(["You"])).details.reusedBootstrap, true);
+    assert.match((await f.lookup(["You"])).content[0].text, /You/);
   }
   const f = await fixture();
   await f.start();
-  assert.notEqual((await f.lookup(["You"], "session-2")).details.reusedBootstrap, true);
+  assert.match((await f.lookup(["You"], "session-2")).content[0].text, /expanded/);
   const failed = await fixture({ entries: [{ type: "custom_message", customType: "nt-about-bootstrap", content: "❌ • exit code 1\n\nfailure", display: true }], result: { code: 1, stdout: "", stderr: "failure" } });
   const error = await failed.lookup(["You"]);
   assert.equal(error.isError, true);
-  assert.notEqual(error.details.reusedBootstrap, true);
+  assert.match(error.content[0].text, /failure/);
+  assert.equal(error.details.exitCode, 1);
 });
 
 test("terms tool also requests rcfiles", async () => {

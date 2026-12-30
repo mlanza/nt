@@ -80,7 +80,7 @@ export function installNtTermsTool(pi: ExtensionAPI) {
         description: "Notebook term names, without term brackets; keep multiword names as single strings.",
       }),
     }),
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params, signal) {
       const terms = unique(params.terms.map((term) => term.trim()).filter(Boolean));
       if (!terms.length) throw new Error("Provide at least one non-empty notebook term.");
       const result = await runNtAbout(pi, ["--seeded", "wide", ...terms, "--rcfiles"], signal);
@@ -90,21 +90,6 @@ export function installNtTermsTool(pi: ExtensionAPI) {
         stderr: result.stderr,
         exitCode: result.code,
       });
-      // A model may verify a page even when startup already supplied it.
-      // Reuse only identical content on the active branch; changed or different
-      // notebook output must remain visible and available to the model.
-      const reusedBootstrap = result.code === 0 && ctx?.sessionManager.getBranch().some((entry) =>
-        entry.type === "custom_message" && entry.customType === NTABOUT_MESSAGE_TYPE &&
-        typeof entry.content === "string" &&
-        trimOuterBlankLines(entry.content) === trimOuterBlankLines(message)
-      );
-      if (reusedBootstrap) {
-        return {
-          content: [{ type: "text" as const, text: `Already in startup context: ${terms.join(", ")}. The identical notebook content is present in the earlier nt-about-bootstrap message.` }],
-          details: { terms, exitCode: result.code, reusedBootstrap: true },
-          isError: false,
-        };
-      }
       const output = truncateHead(message);
       const text = withFinalBlankLine(output.content + (output.truncated
         ? "\n\n[Notebook output truncated at 2000 lines or 50KB. Request fewer terms to narrow the lookup.]"
@@ -120,9 +105,6 @@ export function installNtTermsTool(pi: ExtensionAPI) {
       return new Text("", 0, 0);
     },
     renderResult(result, options, theme, context) {
-      if (result.details?.reusedBootstrap) {
-        return new Text(theme.fg("dim", `[nt] Already in startup context: ${result.details.terms.join(", ")}`), 0, 0);
-      }
       const content = result.content.filter((part) => part.type === "text")
         .map((part) => part.text).join("\n");
       return new Text(buildNtAboutMessageText(
