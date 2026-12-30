@@ -1,5 +1,5 @@
 // Namespace context: ancestors and descendants, but not siblings.
-export function renderHierarchy(name, names, descriptions = {}) {
+export function renderHierarchy(name, names, descriptions = {}, dense = false) {
   const parts = name.split('/');
   const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
   const descendants = names.filter(value => value.toLowerCase().startsWith(`${name.toLowerCase()}/`));
@@ -13,10 +13,12 @@ export function renderHierarchy(name, names, descriptions = {}) {
     }
   }
   const ordered = [...nodes.values()].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
-  return '**Hierarchy**\n' + ordered.map(value => {
+  const leaves = ordered.filter(value => !ordered.some(other => other.toLowerCase().startsWith(`${value.toLowerCase()}/`)));
+  return '**Hierarchy**\n' + leaves.map(value => {
     const description = descriptions[value.toLowerCase()];
     const suffix = typeof description === 'string' && description.trim()
       ? `: ${description.trim().replace(/\s*\r?\n\s*/g, ' ')}` : '';
-    return `${'  '.repeat(value.split('/').length - 1)}- [[${value}]]${suffix}`;
+    const reference = dense ? `[[${value}]]` : value.split('/').map(segment => `[[${segment}]]`).join(' / ');
+    return `- ${reference}${suffix}`;
   }).join('\n');
 }

@@ -741,14 +741,14 @@ function page(options){
     return given ? tskNamed(given, options).
       chain(Task.juxt(Task.of, name => tskGetPage(name, options))).
       chain(([name, content]) => {
-        if (!options.hierarchy || options.format !== 'md' || content == null) return Task.of([name, content]);
+        if (!(options.hierarchy || options.denseHierarchy) || options.format !== 'md' || content == null) return Task.of([name, content]);
         if (useFileBackend()) {
           return tskFileIndex().map(index => {
             const names = index.entries.map(entry => entry.originalName);
             const descriptions = Object.fromEntries(index.entries.map(entry => [
               entry.originalName.toLowerCase(), entry.properties.description
             ]));
-            const hierarchy = renderHierarchy(name, names, descriptions);
+            const hierarchy = renderHierarchy(name, names, descriptions, options.denseHierarchy);
             return [name, hierarchy ? `${content}\n\n${hierarchy}` : content];
           });
         }
@@ -758,7 +758,7 @@ function page(options){
             const descriptions = Object.fromEntries(pages.map(p => [
               p['original-name'].toLowerCase(), p['properties-text-values']?.description
             ]));
-            const hierarchy = renderHierarchy(name, pages.map(p => p['original-name']), descriptions);
+            const hierarchy = renderHierarchy(name, pages.map(p => p['original-name']), descriptions, options.denseHierarchy);
             return [name, hierarchy ? `${content}\n\n${hierarchy}` : content];
           });
       }).
@@ -1307,7 +1307,8 @@ program
   .option('--json', 'Output JSON format')
   .option('--heading <level:number>', 'Heading level (0-5, where 0=no heading)', {default: 1})
   .option('--vacant', 'Include vacant entries')
-  .option('--hierarchy', 'Append namespace ancestors and descendants (Markdown only)')
+  .option('--hierarchy', 'Append flat namespace breadcrumbs for ancestors and descendants (Markdown only)')
+  .option('--dense-hierarchy', 'Append flat hierarchy using unsplit page names (Markdown only)')
   .option('--with-props', 'Include individual properties in content filtering')
   .option('--filter [table:string]', 'Select filter table from config', { default: "agent" })
   .option('-l, --less [patterns:string]', 'Less content matching regex patterns', { collect: true })
