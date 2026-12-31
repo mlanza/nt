@@ -42,14 +42,15 @@ export async function touchedPages(index, { type = 'regular', limit = Infinity }
     && Date.parse(report.lastModified) >= now.getTime() - seconds * 1000)).slice(0, count);
 }
 
-export function renderTouchedPages(reports) {
+export function renderTouchedPages(reports, { date = false } = {}) {
   if (!reports.length) return 'No pages found.';
   const nameWidth = Math.min(40, Math.max(4, ...reports.map(r => r.name.length)));
-  const ageWidth = Math.max(4, ...reports.map(r => r.age.length));
+  const labels = reports.map(r => date ? r.lastModified ? r.lastModified.slice(0, 16).replace('T', ' ') : 'never' : r.age);
+  const ageWidth = Math.max(4, ...labels.map(label => label.length));
   const rankWidth = String(reports.length).length;
   const lines = reports.map((report, index) => {
     const name = report.name.length > nameWidth ? `…${report.name.slice(-nameWidth + 1)}` : report.name;
-    return `${String(index + 1).padStart(rankWidth)}  ${name.padEnd(nameWidth)}  ${report.age.padEnd(ageWidth)}`;
+    return `${String(index + 1).padStart(rankWidth)}  ${name.padEnd(nameWidth)}  ${labels[index].padEnd(ageWidth)}`;
   });
   lines.push('', `${reports.length} page${reports.length === 1 ? '' : 's'}`);
   return lines.join('\n');

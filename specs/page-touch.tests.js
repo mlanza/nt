@@ -46,6 +46,21 @@ Deno.test('touch columns align across ranks, long names, and differing ages', ()
   assertEquals(renderTouchedPages([]), 'No pages found.');
 });
 
+Deno.test('date view uses aligned UTC dates instead of relative ages', () => {
+  const reports = [
+    {name: 'Short', lastModified: '2026-01-03T23:59:00.000Z', age: 'just now'},
+    {name: 'Longer name', lastModified: '2025-12-31T00:00:00.000Z', age: '3d ago'},
+    {name: 'Unknown', lastModified: null, age: 'never'},
+  ];
+  const lines = renderTouchedPages(reports, {date: true}).split('\n');
+  assertEquals(lines[0], '1  Short        2026-01-03 23:59');
+  assertEquals(lines[1], '2  Longer name  2025-12-31 00:00');
+  assertEquals(lines[2], '3  Unknown      never           ');
+  assertEquals(lines[0].length, lines[2].length);
+  assert(!lines[0].includes('just now'));
+  assert(renderTouchedPages(reports).includes('just now'));
+});
+
 Deno.test('page limits accept counts and time units, rejecting malformed input', () => {
   assertEquals(parsePageLimit('20'), {count: 20, seconds: null});
   assertEquals(parsePageLimit('none'), {count: Infinity, seconds: null});

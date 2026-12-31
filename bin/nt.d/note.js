@@ -1034,13 +1034,13 @@ function demand(...whats){
   return /*isPiped ?*/ whats.map(what => `[${what}]`).join(' ') /*: whats.map(what => `<${what}>`).join(' ')*/;
 }
 
-function tskGetAllPages({type = "regular", limit = Infinity, touch = false, format = 'md'} = {}){
+function tskGetAllPages({type = "regular", limit = Infinity, touch = false, date = false, format = 'md'} = {}){
   let parsedLimit;
   try { parsedLimit = parsePageLimit(limit); } catch (error) { return Task.rejected(error); }
   if (touch || parsedLimit.seconds !== null) {
     return tskFileIndex().chain(index => new Task((reject, resolve) => {
       touchedPages(index, {type, limit}).then(resolve, reject);
-    })).map(reports => format === 'json' ? reports : renderTouchedPages(reports));
+    })).map(reports => format === 'json' ? reports : renderTouchedPages(reports, {date}));
   }
   limit = parsedLimit.count;
   if (useFileBackend()) {
@@ -1298,6 +1298,9 @@ program
   .option('--json', 'Output JSON format')
   .option('--limit <limit:string>', 'Entry count, none (no limit), or age cutoff such as 1d or 5h (implies --touch; units: s, m, h, d, w, mo; mo = 30 days)', 'none')
   .option('--touch', 'List pages newest modified first, with aligned names and ages (file modification times)')
+  .option('--date', 'Show modification timestamps as YYYY-MM-DD HH:mm (UTC) instead of relative ages in the touch view')
+  .example("Recently modified pages with dates", "nt pages --touch --date --limit 20")
+  .example("Last week’s modified pages with dates", "nt pages --limit 1w --date")
   .example("20 most recently modified pages", "nt pages --touch --limit 20")
   .example("All pages modified within the last day (implies --touch)", "nt pages --limit 1d")
   .example("All pages modified within the last 5 hours (implies --touch)", "nt pages --limit 5h")
