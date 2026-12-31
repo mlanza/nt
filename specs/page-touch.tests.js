@@ -1,4 +1,5 @@
-import { touchedPages, renderTouchedPages, formatAge, parsePageLimit } from '../bin/nt.d/libs/page-touch.js';
+import { touchedPages, renderTouchedPages, parsePageLimit } from '../bin/nt.d/libs/page-touch.js';
+import { formatAge } from '../bin/nt.d/libs/time-ago.js';
 import { buildIndex } from '../bin/nt.d/libs/file-index.js';
 import { assertEquals, assert } from '@std/assert';
 
@@ -75,6 +76,55 @@ Deno.test('page limits accept counts and time units, rejecting malformed input',
 });
 
 Deno.test('compact ages match repo touch', () => {
-  assertEquals([null, 0, 60, 3600, 86400, 30 * 86400, 365 * 86400].map(formatAge),
-    ['never', 'just now', '1m ago', '1h ago', '1d ago', '1mo ago', '1y ago']);
+  assertEquals([null, 0, 59, 60, 119, 120, 3600, 86400, 30 * 86400, 365 * 86400].map(formatAge),
+    ['never', 'just now', 'just now', 'just now', 'just now', '2m ago', '1h ago', '1d ago', '1mo ago', '1y ago']);
+});
+
+Deno.test('committed uses git log dates instead of file mtime', async () => {
+  const repo = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${repo}/pages`);
+    await Deno.mkdir(`${repo}/journals`);
+    await Deno.writeTextFile(`${repo}/pages/Old.md`, 'title:: Old\n- body');
+    await Deno.writeTextFile(`${repo}/pages/Recent.md`, 'title:: Recent\n- body');
+    await Deno.utime(`${repo}/pages/Old.md`, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+    await Deno.utime(`${repo}/pages/Recent.md`, new Date('2026-01-03T00:00:00Z'), new Date('2026-01-03T00:00:00Z'));
+
+    const git = async (...args) => {
+      const result = await new Deno.Command('git', { args, cwd: repo, stdout: 'piped', stderr: 'piped' }).output();
+      if (result.code !== 0) {
+        throw new Error(`git ${args.join(' ')} failed: ${new TextDecoder().decode(result.stderr)}`);
+      }
+    };
+    await git('init');
+    await git('config', 'user.email', 'test@test.com');
+    await git('config', 'user.name', 'Test');
+
+    const env = { GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
+    await new Deno.Command('git', { args: ['add', 'pages/Old.md'], cwd: repo, env }).output();
+    await new Deno.Command('git', { args: ['commit', '-m', 'old'], cwd: repo, env }).output();
+
+    const env2 = { GIT_AUTHOR_DATE: '2026-01-03T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-03T00:00:00Z' };
+    await new Deno.Command('git', { args: ['add', 'pages/Recent.md'], cwd: repo, env: env2 }).output();
+    await new Deno.Command('git', { args: ['commit', '-m', 'recent'], cwd: repo, env: env2 }).output();
+
+    const index = await buildIndex(repo);
+    const now = new Date('2026-01-05T00:00:00Z');
+
+    // Without --committed: uses filesystem mtime
+    const fsReports = await touchedPages(index, {}, now);
+    assertEquals(fsReports.map(r => r.name), ['Recent', 'Old']);
+    assertEquals(fsReports[0].age, '2d ago');
+    assertEquals(fsReports[1].age, '4d ago');
+
+    // With --committed: uses commit dates
+    const gitReports = await touchedPages(index, { committed: true }, now);
+    assertEquals(gitReports.map(r => r.name), ['Recent', 'Old']);
+    assertEquals(gitReports[0].age, '2d ago');
+    assertEquals(gitReports[0].lastModified, '2026-01-03T00:00:00Z');
+    assertEquals(gitReports[1].age, '4d ago');
+    assertEquals(gitReports[1].lastModified, '2026-01-01T00:00:00Z');
+  } finally {
+    await Deno.remove(repo, { recursive: true });
+  }
 });

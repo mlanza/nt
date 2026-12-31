@@ -1,17 +1,6 @@
 // File modification times, not commit dates: unsaved-to-Git edits count too.
-export function formatAge(seconds) {
-  if (seconds === null) return 'never';
-  if (seconds < 60) return 'just now';
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo ago`;
-  return `${Math.floor(days / 365)}y ago`;
-}
+import { formatAge } from './time-ago.js';
+export { formatAge } from './time-ago.js';
 
 export function parsePageLimit(value = Infinity) {
   if (value === Infinity || value === 'none') return { count: Infinity, seconds: null };
@@ -27,14 +16,34 @@ export function parsePageLimit(value = Infinity) {
   throw new Error('--limit must be a nonnegative entry count, none, or a duration such as 1d or 5h (units: s, m, h, d, w, mo).');
 }
 
-export async function touchedPages(index, { type = 'regular', limit = Infinity } = {}, now = new Date()) {
+/** Best-effort last commit timestamp for a single file, falling back to Deno.stat mtime. */
+async function fileCommittedDate(repo, filePath) {
+  const result = await new Deno.Command('git', {
+    args: ['log', '-1', '--format=%cI', '--', filePath],
+    cwd: repo,
+    stdout: 'piped',
+    stderr: 'piped',
+  }).output();
+  if (result.code !== 0) return null;
+  const text = new TextDecoder().decode(result.stdout).trim();
+  return text || null;
+}
+
+export async function touchedPages(index, { type = 'regular', limit = Infinity, committed = false } = {}, now = new Date()) {
   const { count, seconds } = parsePageLimit(limit);
   const entries = index.entries.filter(entry => type === 'regular' ? entry.journalDay === undefined
     : type === 'journal' ? entry.journalDay !== undefined : true);
+  const repo = index.repo;
   const reports = await Promise.all(entries.map(async entry => {
-    const { mtime } = await Deno.stat(entry.path);
-    const ageSeconds = mtime === null ? null : Math.max(0, Math.floor((now - mtime) / 1000));
-    return { name: entry.originalName, lastModified: mtime?.toISOString() ?? null, ageSeconds, age: formatAge(ageSeconds) };
+    let lastModified;
+    if (committed) {
+      lastModified = await fileCommittedDate(repo, entry.path);
+    } else {
+      const { mtime } = await Deno.stat(entry.path);
+      lastModified = mtime?.toISOString() ?? null;
+    }
+    const ageSeconds = lastModified === null ? null : Math.max(0, Math.floor((now - Date.parse(lastModified)) / 1000));
+    return { name: entry.originalName, lastModified, ageSeconds, age: formatAge(ageSeconds) };
   }));
   reports.sort((a, b) => (b.lastModified === null ? -Infinity : Date.parse(b.lastModified))
     - (a.lastModified === null ? -Infinity : Date.parse(a.lastModified)) || a.name.localeCompare(b.name));
