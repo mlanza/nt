@@ -6,6 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
+import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
 import { join, normalize } from "./libs/fs-path.js";
@@ -1033,7 +1034,15 @@ function demand(...whats){
   return /*isPiped ?*/ whats.map(what => `[${what}]`).join(' ') /*: whats.map(what => `<${what}>`).join(' ')*/;
 }
 
-function tskGetAllPages({type = "regular", limit = Infinity} = {}){
+function tskGetAllPages({type = "regular", limit = Infinity, touch = false, format = 'md'} = {}){
+  let parsedLimit;
+  try { parsedLimit = parsePageLimit(limit); } catch (error) { return Task.rejected(error); }
+  if (touch || parsedLimit.seconds !== null) {
+    return tskFileIndex().chain(index => new Task((reject, resolve) => {
+      touchedPages(index, {type, limit}).then(resolve, reject);
+    })).map(reports => format === 'json' ? reports : renderTouchedPages(reports));
+  }
+  limit = parsedLimit.count;
   if (useFileBackend()) {
     return tskFileIndex().map(index => listPages(index, type)).map(take(limit));
   }
@@ -1287,7 +1296,15 @@ program
   .option('-t, --type <type:string>', 'Page type (regular|journal|all)', 'regular')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .option('--json', 'Output JSON format')
-  .option('--limit <type:integer>', 'Limit to N entries (none = no limit) (default: "none")', Infinity)
+  .option('--limit <limit:string>', 'Entry count, none (no limit), or age cutoff such as 1d or 5h (implies --touch; units: s, m, h, d, w, mo; mo = 30 days)', 'none')
+  .option('--touch', 'List pages newest modified first, with aligned names and ages (file modification times)')
+  .example("20 most recently modified pages", "nt pages --touch --limit 20")
+  .example("All pages modified within the last day (implies --touch)", "nt pages --limit 1d")
+  .example("All pages modified within the last 5 hours (implies --touch)", "nt pages --limit 5h")
+  .example("All pages modified within the last 15 minutes", "nt pages --limit 15m")
+  .example("All pages modified within the last 30 seconds", "nt pages --limit 30s")
+  .example("All pages modified within the last week", "nt pages --limit 1w")
+  .example("All pages modified within the last 30 days", "nt pages --limit 1mo")
   .example("List regular pages", "nt pages")
   .example("List regular and journal pages", "nt pages -t all")
   .example("List regular pages as json", "nt pages --json")

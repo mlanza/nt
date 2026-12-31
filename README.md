@@ -37,7 +37,7 @@ Options:
 
 Commands:
 
-  pages                                   - List pages
+  pages                                   - List pages (--touch: newest modified first)
   page, p         [name|datestamp]        - Get content for a term 📨
   post            [name] [content]        - Sends content to page or, if omitted, to today's journal entry 📥
   write           <name>                  - Write page from stdin
