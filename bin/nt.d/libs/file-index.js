@@ -8,7 +8,10 @@
 import { join, basename } from "./fs-path.js";
 
 function decodeFilename(file) {
-  const base = file.replace(/\.md$/i, '');
+  // Graphs can contain both Logseq namespace filename styles: ___ and %2F.
+  // Replace literal separators before URI decoding so encoded underscores
+  // remain literal page-name characters.
+  const base = file.replace(/\.md$/i, '').replaceAll('___', '/');
   try {
     return decodeURIComponent(base);
   } catch {

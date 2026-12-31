@@ -18,6 +18,8 @@ async function fixture() {
   await write('pages/Atomic.md', 'tags:: Programming\n\n- body\n');
   await write('pages/Abstract Data Type.md', 'alias:: ADT\ntitle:: Abstract data type\n\n- body\n');
   await write('pages/Hat%2FProducer.md', '- body\n');
+  await write('pages/CLI___Specifying a CLI.md', '- body\n');
+  await write('pages/Literal%5F%5F%5FName.md', '- body\n');
   await write('pages/33 Series%3A A Man %26 His Design.md', '- body\n');
   await write('pages/Transformer.md', 'alias:: [[Faux command]], plain alias\n\n- body\n');
   await write('pages/Coding.md', 'tags:: AI, Skill, [[Shell]]\nprerequisites:: [[Validating Coding Work]], plain prereq\ndescription:: Use when developing or debugging a program or an app.\n\n- body\n');
@@ -60,6 +62,15 @@ Deno.test('namespace and encoded filenames decode to names', () => {
   equal(ident('hat/producer').path, `${pages}/Hat%2FProducer.md`);
   equal(ident('Hat/Producer').normalized, 'Hat/Producer');
   equal(ident('33 Series: A Man & His Design').path, `${pages}/33 Series%3A A Man %26 His Design.md`);
+});
+
+Deno.test('Logseq triple-underscore namespaces decode alongside URI filenames', () => {
+  equal(ident('CLI/Specifying a CLI').normalized, 'CLI/Specifying a CLI');
+  equal(ident('CLI/Specifying a CLI').path, `${pages}/CLI___Specifying a CLI.md`);
+  equal(ident('Hat/Producer').path, `${pages}/Hat%2FProducer.md`);
+  equal(ident('Literal___Name').normalized, 'Literal___Name');
+  if (!listPages(index).includes('CLI/Specifying a CLI')) throw new Error('namespace missing from listing');
+  if (listPages(index).includes('CLI___Specifying a CLI')) throw new Error('filename leaked into listing');
 });
 
 Deno.test('alias given reports declared alias casing and target title', () => {
