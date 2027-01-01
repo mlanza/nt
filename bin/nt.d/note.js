@@ -6,6 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
+import { collectTasks, filterTasks, findBySha, flattenTasks, pageAudience, parseMarkerArg, renderLine, renderTask, rewriteMarker, scopeUnits } from "./libs/page-tasks.js";
 import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
@@ -767,6 +768,94 @@ function recipe(options) {
     .map(content => selectRecipe(content ?? '', options)) : Task.of(null);
 }
 
+// `nt tasks` — present only the tasks of a page (specs/tasks.md).
+// Layers: collect (block tree) → audience filter → sha → render →
+// optional `ls|get|set` operations.
+function tasks(options) {
+  return function(given, operation = 'ls', ...args) {
+    if (!given) return Task.rejected(new Guidance('nt tasks needs a page term, e.g. nt tasks "Factory".'));
+    // Contract (specs/tasks.md): success exits 0, side effects silent;
+    // any problem exits 1 and states the issue on stdout.
+    return new Task(async function(reject, resolve) {
+      const fail = ex => {
+        Deno.exitCode = 1;
+        resolve([`nt tasks: ${String(ex?.message ?? ex).replace(/^nt tasks:\s*/, '')}`.trim()]);
+      };
+      try {
+        const name = await promise(tskNamed(given));
+        const blocks = name ? await promise(tskGetPage(name, { format: 'tree' })) : null;
+        if (!blocks) return fail(`no page matching "${given}".`);
+        const { tasks: roots, all } = await collectTasks(blocks);
+        const audience = options.all ? 'all'
+          : options.agent ? 'agent'
+          : options.human ? 'human'
+          : pageAudience(blocks);
+        const plain = !!options.plain;
+        const visible = filterTasks(roots, audience);
+        const json = options.format === 'json';
+
+        if (operation === 'ls') {
+          // Order of operations (specs/tasks.md D9): scope first, then
+          // flatten, then the level filter — markers apply to listed
+          // units only, never to a unit's subtree.
+          const rest = [...args];
+          const scopeArg = rest[0]?.startsWith('@') ? rest.shift() : null;
+          const wanted = rest.map(parseMarkerArg);
+          let units;
+          if (scopeArg) {
+            const node = findBySha(filterTasks(all, audience), scopeArg); // scope addresses like get
+            // The scope root anchors the listing and is never itself an
+            // entry (that is what `get @sha` is); entries are the tasks
+            // inside the sub-hierarchy — one level deep, or everywhere
+            // under --flat. Nested tasks render inside their parent
+            // entry unless flattened, so nothing duplicates.
+            const inside = options.flat ? flattenTasks(node.children) : scopeUnits(node);
+            units = inside;
+          } else {
+            units = options.flat ? flattenTasks(all) : visible; // flat reaches nested tasks even under hidden parents
+          }
+          units = filterTasks(units, audience);
+          if (wanted.length) units = units.filter(t => wanted.includes(t.marker));
+          const one = (t) => options.flat ? [renderLine(t, { plain })] : renderTask(t, { plain });
+          return resolve(json ? units.map(t => ({ sha: t.sha, marker: t.marker, text: t.text, lines: one(t) }))
+            : units.flatMap(one));
+        }
+
+        if (operation === 'get') {
+          const node = findBySha(filterTasks(all, audience), args[0]);
+          return resolve(json ? { sha: node.sha, marker: node.marker, text: node.text, lines: renderTask(node, { plain }) }
+            : renderTask(node, { plain }));
+        }
+
+        if (operation === 'set' || operation === 'unset') {
+          if (!useFileBackend()) return fail(guidanceRequiresApi(`tasks ${operation}`));
+          const shas = operation === 'set' ? args.slice(1) : args;
+          if (!shas.length) return fail(`usage: nt tasks "Page" ${operation === 'set' ? 'set <MARKER> ' : 'unset '}@sha [@sha ...]`);
+          const marker = operation === 'set' ? parseMarkerArg(args[0]) : null;
+          const nodes = [];
+          for (const shaArg of shas) {
+            const node = findBySha(all, shaArg); // addressing bypasses audience hiding
+            if (!nodes.includes(node)) nodes.push(node);
+          }
+          const noop = nodes.find(n => n.marker === marker);
+          if (noop) return fail(`@${noop.sha} is already ${noop.marker ?? 'unmarked'}; nothing was written.`);
+          const { path: filePath } = await identify(given);
+          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
+          // All-or-nothing: rewrite every target in memory, touch the file once.
+          let text = await Deno.readTextFile(filePath);
+          for (const node of nodes) ({ text } = rewriteMarker(text, node, marker));
+          await Deno.writeTextFile(filePath, text);
+          return resolve([]); // silent success; exit 0 is the receipt
+        }
+
+        fail(`unknown operation "${operation}"; expected ls, get, set, or unset.`);
+      } catch (ex) {
+        fail(ex);
+      }
+    });
+  };
+}
+
 function ident(){
   return function(given){
     return given ? tskIdentify(given).
@@ -1360,6 +1449,27 @@ program
   .action(pipeable(recipe));
 
 program
+  .command('tasks')
+  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 5-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha... Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
+  .arguments('[name] [operation:string] [args...]')
+  .option('--agent', 'Present to an agent (tasks tagged #Human are hidden)')
+  .option('--human', 'Present to a human (tasks tagged #Agent are hidden)')
+  .option('--all', 'No audience filtering')
+  .option('--flat', 'List tasks without hierarchy; with a scope (@sha) or marker filter, applies at every level reached')
+  .option('--plain', 'Render tasks verbatim; omit @sha annotations')
+  .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
+  .example('List the tasks on a page', 'nt tasks "Factory"')
+  .example('List agent-facing tasks', 'nt tasks "Factory" --agent')
+  .example('Open work only', 'nt tasks "Factory" ls TODO DOING')
+  .example('Every task at any depth, one line each', 'nt tasks "Factory" --flat')
+  .example('Sub-hierarchy listing', 'nt tasks "Factory" ls @a7a22 TODO')
+  .example('One task with its subtasks', 'nt tasks "Factory" get @dfhed')
+  .example('Advance a task', 'nt tasks "Factory" set DONE @dfhed')
+  .example('Advance several at once', 'nt tasks "Factory" set DOING @dfhed @a4746')
+  .example('Drop the marker (plain bullet)', 'nt tasks "Factory" unset @dfhed')
+  .action(pipeable(tasks));
+
+program
   .command('post')
   .description(`Sends content to page or, if omitted, to today's journal entry ${PIPED}`)
   .arguments("[name] [content]")
@@ -1748,12 +1858,14 @@ if (import.meta.main) {
     program.showHelp();
     abort();
   } else {
+    // `tasks` owns --agent/--human as audience flags (specs/tasks.md D3);
+    // the legacy filter-table alias applies to the other commands only.
+    const audienceNative = (Deno.args[0] ?? '') === 'tasks';
     const replacing = {
       "--swap" : "--heading=0",
       "--json" : "--format=json",
       "--md" : "--format=md",
-      "--agent" : "--less",
-      "--human" : "--only"
+      ...(audienceNative ? null : { "--agent" : "--less", "--human" : "--only" })
     }
     await program.parse(Deno.args.map(arg => replacing[arg] ?? arg));
   }

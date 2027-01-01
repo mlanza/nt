@@ -39,6 +39,7 @@ Commands:
 
   pages                                   - List pages (--touch: newest modified first)
   page, p         [name|datestamp]        - Get content for a term 📨
+  tasks           [name] [op] [args...]   - Present a page's tasks as a ledger (@sha get/set) 📨
   post            [name] [content]        - Sends content to page or, if omitted, to today's journal entry 📥
   write           <name>                  - Write page from stdin
   wipe            [name]                  - Wipe content, but not properties, from a page
@@ -147,7 +148,7 @@ export NT_BACKEND=file   # or: backend = 'file' under [logseq] in config.toml
 ```
 
 * **`api`** - every graph command talks HTTP to a running Logseq app at `LOGSEQ_ENDPOINT`. `nt`'s original behavior, still selectable explicitly; a token is required up front.
-* **`file`** - no Logseq app, no HTTP API, and no token required. `nt` reads the graph's Markdown files directly under `LOGSEQ_REPO` (filename index plus preamble/block parsing). Freed commands include `name`, `path`, `ident`, `write`, `recipe`, `page` (any filter, including `--hierarchy`), `prereq`, `props`, `pages`, `tags`, `has`, `alias`, `backlinks`, `search`, and by composition `about`, `expand`, and `section`. The only commands not file-backed are those that inherently need Logseq's database or block mutations (`query`, `post`, `wipe`, hidden `update`); under `file` they fail fast with a guidance line.
+* **`file`** - no Logseq app, no HTTP API, and no token required. `nt` reads the graph's Markdown files directly under `LOGSEQ_REPO` (filename index plus preamble/block parsing). Freed commands include `name`, `path`, `ident`, `write`, `recipe`, `tasks`, `page` (any filter, including `--hierarchy`), `prereq`, `props`, `pages`, `tags`, `has`, `alias`, `backlinks`, `search`, and by composition `about`, `expand`, and `section`. The only commands not file-backed are those that inherently need Logseq's database or block mutations (`query`, `post`, `wipe`, hidden `update`); under `file` they fail fast with a guidance line.
 * **`auto`** (default) - file backend for everything file-backed, API for Tier 4 (`query`/`post`/`wipe`/`update`). No token is required unless a Tier 4 command actually runs; then the missing token is reported as guidance rather than a fetch failure. There is still no silent fallback: a page missing from the files is not-found, never a surprise API call.
 
 There is **no silent cross-backend fallback** under `file` (or for file-backed commands under `auto`): a page the file index cannot find is reported not-found rather than quietly waking the API. Two accepted consequences: pages that exist only as references in Logseq (no file on disk) do not resolve, and the file parser handles the Markdown subset this graph uses (embeds, block refs, and macros may differ from API output; Org-mode graphs should stay on `api`).
