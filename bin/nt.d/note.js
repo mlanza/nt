@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { collectTasks, filterTasks, findBySha, flattenTasks, MANNERS, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from "./libs/page-tasks.js";
+import { collectTasks, collectBlocks, filterTasks, findBySha, flattenNodes, flattenTasks, MANNERS, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from "./libs/page-blocks.js";
 import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
@@ -768,147 +768,184 @@ function recipe(options) {
     .map(content => selectRecipe(content ?? '', options)) : Task.of(null);
 }
 
-// `nt tasks` — present only the tasks of a page (specs/tasks.md).
-// Layers: collect (block tree) → audience filter → sha → render →
-// optional `ls|get|set` operations.
-function tasks(options) {
-  return function(given, operation = 'ls', ...args) {
-    if (!given) return Task.rejected(new Guidance('nt tasks needs a page term, e.g. nt tasks "Factory".'));
-    // Contract (specs/tasks.md): success exits 0, side effects silent;
-    // any problem exits 1 and states the issue on stdout.
-    return new Task(async function(reject, resolve) {
-      const fail = ex => {
-        Deno.exitCode = 1;
-        resolve([`nt tasks: ${String(ex?.message ?? ex).replace(/^nt tasks:\s*/, '')}`.trim()]);
-      };
-      try {
-        const name = await promise(tskNamed(given));
-        const blocks = name ? await promise(tskGetPage(name, { format: 'tree' })) : null;
-        if (!blocks) return fail(`no page matching "${given}".`);
-        const { tasks: roots, all } = await collectTasks(blocks);
-        const audience = options.all ? 'all'
-          : options.agent ? 'agent'
-          : options.human ? 'human'
-          : pageAudience(blocks);
-        const plain = !!options.plain;
-        const visible = filterTasks(roots, audience);
-        const json = options.format === 'json';
+// The shared addressing core (specs/tasks.md). `tasks` and `blocks` are
+// two projections of one address layer: same collection walk of the
+// parsed block tree, same audience rules, same sha/collision contract,
+// same atomic-write contract, same ls/get/add grammar. A view differs
+// only by its table below: what counts as an entry, which property
+// carries the page default, and which verbs exist at all (D11 — state
+// verbs simply aren't in the blocks table; no bespoke refusals).
+const ADDRESS_VIEWS = {
+  tasks: {
+    async collect(tree) { const { tasks, all } = await collectTasks(tree); return { entries: tasks, all }; },
+    accessProp: 'task-access',
+    verbList: 'ls, get, set, unset, priority, add, or clear',
+    stateVerbs: true,
+    markerFilter: true,
+    addPrefix: '- TODO ',
+    addNoun: 'summary',
+    flat: flattenTasks,
+    scopeUnits: scopeUnits,
+  },
+  blocks: {
+    collect: collectBlocks,
+    accessProp: 'blocks-access',
+    verbList: 'ls, get, or add',
+    stateVerbs: false,
+    markerFilter: false,
+    addPrefix: '- ',
+    addNoun: 'text',
+    flat: flattenNodes,
+    scopeUnits: (node) => node.children.filter(n => n.text || n.marker),
+  },
+};
 
-        if (operation === 'ls') {
-          // Order of operations (specs/tasks.md D9): scope first, then
-          // flatten, then the level filter — markers apply to listed
-          // units only, never to a unit's subtree.
-          const rest = [...args];
-          const scopeArg = rest[0]?.startsWith('@') ? rest.shift() : null;
-          const wanted = rest.map(parseMarkerArg);
-          let units;
-          if (scopeArg) {
-            const node = findBySha(filterTasks(all, audience), scopeArg); // scope addresses like get
-            // The scope root anchors the listing and is never itself an
-            // entry (that is what `get @sha` is); entries are the tasks
-            // inside the sub-hierarchy — one level deep, or everywhere
-            // under --flat. Nested tasks render inside their parent
-            // entry unless flattened, so nothing duplicates.
-            const inside = options.flat ? flattenTasks(node.children) : scopeUnits(node);
-            units = inside;
-          } else {
-            units = options.flat ? flattenTasks(all) : visible; // flat reaches nested tasks even under hidden parents
+function address(view) {
+  const spec = ADDRESS_VIEWS[view];
+  return function(options) {
+    return function(given, operation = 'ls', ...args) {
+      if (!given) return Task.rejected(new Guidance(`nt ${view} needs a page term, e.g. nt ${view} "Factory".`));
+      // Contract (specs/tasks.md): success exits 0, side effects silent;
+      // any problem exits 1 and states the issue on stdout.
+      return new Task(async function(reject, resolve) {
+        const prefix = `nt ${view}:`;
+        const fail = ex => {
+          Deno.exitCode = 1;
+          resolve([`${prefix} ${String(ex?.message ?? ex).replace(new RegExp(`^${prefix}\s*`), '')}`.trim()]);
+        };
+        try {
+          const name = await promise(tskNamed(given));
+          const tree = name ? await promise(tskGetPage(name, { format: 'tree' })) : null;
+          if (!tree) return fail(`no page matching "${given}".`);
+          const { entries, all } = await spec.collect(tree);
+          const audience = options.all ? 'all'
+            : options.agent ? 'agent'
+            : options.human ? 'human'
+            : pageAudience(tree, spec.accessProp);
+          const plain = !!options.plain;
+          const json = options.format === 'json';
+          const visible = filterTasks(entries, audience);
+          const one = (n) => options.flat ? [renderLine(n, { plain })] : renderTask(n, { plain });
+          const record = (n) => ({ sha: n.sha, marker: n.marker, text: n.text, lines: one(n) });
+          const resolveRecords = (units, single = false) => resolve(
+            json ? (single ? record(units) : units.map(record))
+              : (single ? renderTask(units, { plain }) : units.flatMap(one)));
+
+          if (operation === 'ls') {
+            // Order of operations (D9/D14): scope → flatten → filter.
+            const rest = [...args];
+            const scopeArg = rest[0]?.startsWith('@') ? rest.shift() : null;
+            let wanted = [];
+            if (rest.length) {
+              if (!spec.markerFilter) return fail(`unexpected ls argument "${rest[0]}".`);
+              wanted = rest.map(parseMarkerArg);
+            }
+            let units;
+            if (scopeArg) {
+              const node = findBySha(filterTasks(all, audience), scopeArg); // scope addresses like get
+              units = options.flat ? spec.flat(node.children) : spec.scopeUnits(node);
+            } else {
+              units = options.flat ? spec.flat(entries) : visible;
+            }
+            units = filterTasks(units, audience);
+            if (wanted.length) units = units.filter(t => wanted.includes(t.marker));
+            return resolveRecords(units);
           }
-          units = filterTasks(units, audience);
-          if (wanted.length) units = units.filter(t => wanted.includes(t.marker));
-          const one = (t) => options.flat ? [renderLine(t, { plain })] : renderTask(t, { plain });
-          return resolve(json ? units.map(t => ({ sha: t.sha, marker: t.marker, text: t.text, lines: one(t) }))
-            : units.flatMap(one));
-        }
 
-        if (operation === 'get') {
-          const node = findBySha(filterTasks(all, audience), args[0]);
-          return resolve(json ? { sha: node.sha, marker: node.marker, text: node.text, lines: renderTask(node, { plain }) }
-            : renderTask(node, { plain }));
-        }
-
-        if (operation === 'set' || operation === 'unset') {
-          if (!useFileBackend()) return fail(guidanceRequiresApi(`tasks ${operation}`));
-          const shas = operation === 'set' ? args.slice(1) : args;
-          if (!shas.length) return fail(`usage: nt tasks "Page" ${operation === 'set' ? 'set <MARKER> ' : 'unset '}@sha [@sha ...]`);
-          const marker = operation === 'set' ? parseMarkerArg(args[0]) : null;
-          const nodes = [];
-          for (const shaArg of shas) {
-            const node = findBySha(all, shaArg); // addressing bypasses audience hiding
-            if (!nodes.includes(node)) nodes.push(node);
+          if (operation === 'get') {
+            return resolveRecords(findBySha(filterTasks(all, audience), args[0]), true);
           }
-          const noop = nodes.find(n => n.marker === marker);
-          if (noop) return fail(`@${noop.sha} is already ${noop.marker ?? 'unmarked'}; nothing was written.`);
-          const { path: filePath } = await identify(given);
-          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
-          // All-or-nothing: rewrite every target in memory, touch the file once.
-          let text = await Deno.readTextFile(filePath);
-          for (const node of nodes) ({ text } = rewriteMarker(text, node, marker));
-          await Deno.writeTextFile(filePath, text);
-          return resolve([]); // silent success; exit 0 is the receipt
-        }
 
-        if (operation === 'priority') {
-          if (!useFileBackend()) return fail(guidanceRequiresApi('tasks priority'));
-          if (args.length < 2) return fail('usage: nt tasks "Page" priority <A|B|C|-> @sha [@sha ...]');
-          const priority = parsePriorityArg(args[0]);
-          const nodes = [];
-          for (const shaArg of args.slice(1)) {
-            const node = findBySha(all, shaArg); // state op, audience bypassed
-            if (!nodes.includes(node)) nodes.push(node);
-          }
-          const noop = nodes.find(n => n.priority === priority);
-          if (noop) return fail(`@${noop.sha} already has${priority ? ` priority ${priority}` : ' no priority'}; nothing was written.`);
-          const { path: filePath } = await identify(given);
-          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
-          let text = await Deno.readTextFile(filePath);
-          for (const node of nodes) ({ text } = rewritePriority(text, node, priority));
-          await Deno.writeTextFile(filePath, text);
-          return resolve([]); // silent success; sha unchanged (priority is outside the digest)
-        }
-
-        if (operation === 'add' || operation === 'clear') {
-          if (!useFileBackend()) return fail(guidanceRequiresApi(`tasks ${operation}`));
-          const { path: filePath } = await identify(given);
-          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
-          const source = await Deno.readTextFile(filePath);
           if (operation === 'add') {
-            // Grammar: add "summary" [@sha] [append|prepend|before|after]
-            // Default manner is prepend; a non-default manner requires @sha.
-            if (!args.length) return fail('usage: nt tasks "Page" add "summary" [@sha] [manner]');
-            const [summary, ...rest] = args;
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} add`));
+            if (!args.length) return fail(`usage: nt ${view} "Page" add "${spec.addNoun}" [@sha] [manner]`);
+            const [content, ...rest] = args;
             const shaArgs = rest.filter(a => a.startsWith('@'));
             const mannerArgs = rest.filter(a => !a.startsWith('@'));
             if (shaArgs.length > 1) return fail('one @sha scope only.');
             if (mannerArgs.length > 1) return fail('one manner only.');
-            if (rest.length !== shaArgs.length + mannerArgs.length) return fail('unexpected add argument (only @sha and manner may follow the summary).');
+            if (rest.length !== shaArgs.length + mannerArgs.length) return fail(`unexpected add argument (only @sha and manner may follow the ${spec.addNoun}).`);
             const manner = mannerArgs[0] ?? 'prepend';
             if (!MANNERS.includes(manner)) return fail(`unknown manner "${manner}"; expected ${MANNERS.join(', ')}.`);
             if (!shaArgs.length && manner !== 'prepend') return fail('manner needs a @sha (page-level add is the default prepend).');
-            const node = shaArgs.length ? findBySha(all, shaArgs[0]) : null; // placement bypasses audience, like set
-            const { text } = planAdd(source, node, manner, summary);
+            const node = shaArgs.length ? findBySha(all, shaArgs[0]) : null; // placement bypasses audience (D10)
+            const { filePath, text: source } = await readSource();
+            const { text } = planAdd(source, node, manner, content, spec.addPrefix);
             await Deno.writeTextFile(filePath, text);
             return resolve([]); // silent success
           }
-          // clear: every DONE/CANCELED ledger entry, subtrees and all.
-          // Ledger entries are top-level tasks; nested done/canceled
-          // lines are content of kept parents and stay (they ride out
-          // only when their parent entry is cleared). State, not
-          // audience, is the criterion.
-          const finished = roots.filter(t => t.marker === 'DONE' || t.marker === 'CANCELED');
-          if (!finished.length) return fail('nothing to clear (no DONE or CANCELED tasks).');
-          const { text } = planClear(source, finished);
-          await Deno.writeTextFile(filePath, text);
-          return resolve([]);
+
+          if (spec.stateVerbs && (operation === 'set' || operation === 'unset')) {
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} ${operation}`));
+            const shas = operation === 'set' ? args.slice(1) : args;
+            if (!shas.length) return fail(`usage: nt ${view} "Page" ${operation} ${operation === 'set' ? '<MARKER> ' : ''}@sha [@sha ...]`);
+            const marker = operation === 'set' ? parseMarkerArg(args[0]) : null;
+            const nodes = uniqueNodes(all, shas, fail);
+            if (!nodes) return resolve([]);
+            const noop = nodes.find(n => n.marker === marker);
+            if (noop) return fail(`@${noop.sha} is already ${noop.marker ?? 'unmarked'}; nothing was written.`);
+            // All-or-nothing: rewrite every target in memory, touch the file once.
+            const { filePath, text: source } = await readSource();
+            let text = source;
+            for (const node of nodes) ({ text } = rewriteMarker(text, node, marker));
+            await Deno.writeTextFile(filePath, text);
+            return resolve([]); // silent success; exit 0 is the receipt
+          }
+
+          if (spec.stateVerbs && operation === 'priority') {
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} priority`));
+            if (args.length < 2) return fail(`usage: nt ${view} "Page" priority <A|B|C|-> @sha [@sha ...]`);
+            const priority = parsePriorityArg(args[0]);
+            const nodes = uniqueNodes(all, args.slice(1), fail);
+            if (!nodes) return resolve([]);
+            const noop = nodes.find(n => n.priority === priority);
+            if (noop) return fail(`@${noop.sha} already has${priority ? ` priority ${priority}` : ' no priority'}; nothing was written.`);
+            const { filePath, text: source } = await readSource();
+            let text = source;
+            for (const node of nodes) ({ text } = rewritePriority(text, node, priority));
+            await Deno.writeTextFile(filePath, text);
+            return resolve([]);
+          }
+
+          if (spec.stateVerbs && operation === 'clear') {
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} clear`));
+            // Entry-scoped, state-scoped (D10): top-level finished tasks
+            // ride out with subtrees; nested lines of kept parents stay.
+            const finished = entries.filter(t => t.marker === 'DONE' || t.marker === 'CANCELED');
+            if (!finished.length) return fail('nothing to clear (no DONE or CANCELED tasks).');
+            const { filePath, text: source } = await readSource();
+            const { text } = planClear(source, finished);
+            await Deno.writeTextFile(filePath, text);
+            return resolve([]);
+          }
+
+          fail(`unknown operation "${operation}"; expected ${spec.verbList}.`);
+        } catch (ex) {
+          fail(ex);
         }
 
-        fail(`unknown operation "${operation}"; expected ls, get, set, unset, priority, add, or clear.`);
-      } catch (ex) {
-        fail(ex);
-      }
-    });
+        // shared file plumbing for mutating verbs (throws route through fail)
+        async function readSource() {
+          const { path: filePath } = await identify(given);
+          if (!filePath || !(await exists(filePath))) throw new Error(`could not locate the file for "${given}".`);
+          return { filePath, text: await Deno.readTextFile(filePath) };
+        }
+        function uniqueNodes(register, shaArgs) {
+          const nodes = [];
+          for (const shaArg of shaArgs) {
+            const node = findBySha(register, shaArg); // addressing bypasses audience (D10)
+            if (!nodes.includes(node)) nodes.push(node);
+          }
+          return nodes;
+        }
+      });
+    };
   };
 }
+
+const tasks = address('tasks');
+const blockscmd = address('blocks');
+
 
 function ident(){
   return function(given){
@@ -1529,6 +1566,23 @@ program
   .action(pipeable(tasks));
 
 program
+  .command('blocks')
+  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 5-char content hash (@sha) for get and add. Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks.`)
+  .arguments('[name] [operation:string] [args...]')
+  .option('--agent', 'Present to an agent (blocks tagged #Human are hidden)')
+  .option('--human', 'Present to a human (blocks tagged #Agent are hidden)')
+  .option('--all', 'No audience filtering')
+  .option('--flat', 'Every block at any depth, one line each; applied after scoping')
+  .option('--plain', 'Render blocks verbatim; omit @sha annotations')
+  .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
+  .example('List a page\'s blocks', 'nt blocks "Factory"')
+  .example('Inside a section', 'nt blocks "Factory" ls @3f2a1')
+  .example('One block with its subtree', 'nt blocks "Factory" get @a3086')
+  .example('Append a bullet to a section', 'nt blocks "Factory" add "New item" @3f2a1 append')
+  .example('Flat, agent view', 'nt blocks "Factory" --flat --agent')
+  .action(pipeable(blockscmd));
+
+program
   .command('post')
   .description(`Sends content to page or, if omitted, to today's journal entry ${PIPED}`)
   .arguments("[name] [content]")
@@ -1917,9 +1971,9 @@ if (import.meta.main) {
     program.showHelp();
     abort();
   } else {
-    // `tasks` owns --agent/--human as audience flags (specs/tasks.md D3);
+    // `tasks`/`blocks` own --agent/--human as audience flags (specs/tasks.md D3);
     // the legacy filter-table alias applies to the other commands only.
-    const audienceNative = (Deno.args[0] ?? '') === 'tasks';
+    const audienceNative = ['tasks', 'blocks'].includes(Deno.args[0] ?? '');
     const replacing = {
       "--swap" : "--heading=0",
       "--json" : "--format=json",

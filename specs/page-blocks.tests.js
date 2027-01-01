@@ -1,5 +1,5 @@
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
-import { assertNoCollisions, collectTasks, digestOf, filterTasks, findCollisions, flattenTasks, findBySha, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from '../bin/nt.d/libs/page-tasks.js';
+import { assertNoCollisions, collectBlocks, collectTasks, digestOf, filterTasks, findCollisions, flattenNodes, flattenTasks, findBySha, isHeading, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from '../bin/nt.d/libs/page-blocks.js';
 
 const sample = [
   'task-access:: agent',
@@ -39,6 +39,23 @@ Deno.test('subtrees travel with their task; every block annotates (D12)', async 
     `  - @${note.sha} note under parent`,
     `  - TODO @${nested.sha} Nested task`
   ])) throw new Error(JSON.stringify(lines));
+});
+
+Deno.test('address parity: tasks and blocks compute identical shas over one page', async () => {
+  const tree = LogseqPage.parse(sample);
+  const { tasks } = await collectTasks(tree);
+  const { entries, all } = await collectBlocks(tree);
+  for (const t of tasks) {
+    const match = all.find(n => n.sha === t.sha && n.text === t.text);
+    if (!match) throw new Error(`task ${t.text} lost its address across views`);
+  }
+  // blocks is strictly more inclusive: the plain bullet is an entry there, not here
+  if (tasks.some(t => t.text === 'Just a bullet')) throw new Error('tasks view too wide');
+  if (!entries.some(e => e.text === 'Just a bullet')) throw new Error('blocks view too narrow');
+  const headed = await collectBlocks(LogseqPage.parse('# P\nprop:: x\n\n- ## Section\n  - TODO deep task\n'));
+  if (!headed.entries.some(e => isHeading(e))) throw new Error('heading entry missing');
+  if (headed.entries.some(e => !e.text)) throw new Error('preamble/title leaked into entries');
+  if (renderTask(headed.entries.find(isHeading))[0][0] !== '@') throw new Error('heading address must lead the line');
 });
 
 Deno.test('sha is stable across marker changes and indent, sensitive to content', async () => {
@@ -84,7 +101,7 @@ Deno.test('get resolves nested task shas; missing and ambiguous collide loudly',
   const nested = all.find(t => t.text === 'Nested task');
   if (findBySha(all, `@${nested.sha}`) !== nested) throw new Error('nested sha address');
   try { findBySha(all, '@fffff'); throw new Error('expected miss'); }
-  catch (error) { if (!/No task @fffff/.test(error.message)) throw error; }
+  catch (error) { if (!/No block @fffff/.test(error.message)) throw error; }
   const dup = await ledger('- TODO twin\n- TODO twin\n');
   try { findBySha(dup.all, `@${dup.all[0].sha}`); throw new Error('expected ambiguity'); }
   catch (error) { if (!/Ambiguous/.test(error.message)) throw error; }

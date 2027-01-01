@@ -1,9 +1,12 @@
 # Block Addresses: `nt blocks` / `nt tasks` Product Document
 
 Deliverables: the block-address layer shared by two page views — `nt
-blocks` (the general view: every content block, designed, pending build)
-and `nt tasks` (the ledger view: tasks and their state verbs, built).
-Same page, same addresses, two projections.
+blocks` (the general view: every content block — **built**) and `nt
+tasks` (the ledger view: tasks and their state verbs — built). Same
+page, same addresses, two projections. Both are faces of one addressing
+core (`address()` in note.js, `libs/page-blocks.js`); `nt edit` (the
+write face) is the coming addition — see **One-Way Doors** for
+decisions worth locking before it lands.
 
 Doc convention (per [[Keeping Product Documents]]): **Doctrine** and
 **Address Layer** are the agreed model; **Current reality** is code as it
@@ -18,7 +21,7 @@ writing of pieces of a page deterministic and targetable**. The `@sha` is
 an address. The commands form an orchestration layer — a mediator that
 deterministically identifies *which line or span of text* (which may
 span several lines) a caller means, so every verb (`ls`, `get`, `add`,
-`set`, and eventually `replace`) lands on exactly that spot and nothing
+`set`, and eventually `edit`) lands on exactly that spot and nothing
 else.
 
 The unit of isolation is **the block**. Every page is a forest of
@@ -105,7 +108,7 @@ and content:
 @3f2a1 ## What must be present                                   heading: ## is content; address precedes it
 ```
 
-This ordering is what makes a future `replace` mechanical: the address
+This ordering is what makes a future `edit` mechanical: the address
 pins the block, everything after it *is* the content span, and the
 structural tokens are rewritten verbatim around the new content.
 `--plain` omits all addresses (verbatim render, Q1-guarded so
@@ -155,9 +158,9 @@ structural tokens are rewritten verbatim around the new content.
 
 ## Current reality (code as it runs)
 
-Verified at HEAD `6b2fb4d` + this branch's commits; file backend
-(`~/.config/nt/config.toml`). 17 unit tests in `specs/page-tasks.tests.js`;
-full suite 75/75.
+Verified on this branch (`dev-tasks`); file backend
+(`~/.config/nt/config.toml`). 19 unit tests in
+`specs/page-blocks.tests.js`; full suite 79/79.
 
 - `bin/nt` dispatches `nt <sub>` to `bin/nt.d/<sub>.*` else `note.js <sub>`;
   `tasks` lives in `note.js` (D1). note.js's argv rewrite maps
@@ -169,15 +172,19 @@ full suite 75/75.
   digest, canonical rebuild on write); quirk **Q2**: hanging `id::` /
   `collapsed::` lines ride in block content (excluded from digests and
   render).
-- `libs/page-tasks.js` is already the block-address core, not a task
-  module: `toNode` computes marker, priority, audience, digest, and sha
-  for **every** node, tasks and plain alike; `collectTasks` walks the
-  tree and indexes all nodes. Building `blocks` means adding a
-  collect-all-roots path and the reduced verb table — not new machinery.
-  (Rename to `libs/page-blocks.js` when `blocks` lands.)
-- Ops built (`tasks`): `ls [@scope] [MARKER...]`, `get @sha`, `set`,
-  `unset`, `priority`, `add` (with `MANNERS`), `clear`; flags `--flat`,
-  `--plain`, `--agent/--human/--all`, `-f json`.
+- `libs/page-blocks.js` is the addressing core: `toNode` computes
+  marker, priority, audience, digest, and sha for **every** node;
+  `collectTasks`/`collectBlocks` are the two entry projections over one
+  register; renderers, planners (`planAdd`/`planClear`), and rewriters
+  (`rewriteMarker`/`rewritePriority`) are view-agnostic. note.js hosts
+  a single `address(view)` factory parameterized by `ADDRESS_VIEWS`
+  (collect fn, access property, verb list, add prefix + noun, flatten
+  walker, scope walker) — `tasks` and `blocks` are two table rows, not
+  two implementations (D16).
+- Ops built — `tasks`: `ls [@scope] [MARKER...]`, `get`, `set`, `unset`,
+  `priority`, `add`, `clear`; `blocks`: `ls [@scope]`, `get`, `add`.
+  Both: `--flat`, `--plain`, `--agent/--human/--all`, `-f json`; the
+  legacy argv rewrite skips both commands (D3).
 
 ## `nt tasks` — the ledger view (built)
 
@@ -213,11 +220,14 @@ Task-specific notes atop the shared layer:
 - The ledger hides page structure: headings/sections are not printed.
   When a task's *location* matters, that is the `blocks` view's job.
 
-## `nt blocks` — the general view (designed, pending build)
+## `nt blocks` — the general view (built)
 
 The same layer over **every content block**. The page as a forest:
 title/preamble excluded; headings, bullets, tasks alike — each one
 listed, hashed, addressed, and `add`-targetable at block granularity.
+The verb table simply omits the state verbs — no bespoke refusals
+(D11): `nt blocks … set/clear/…` produces the standard unknown-operation
+line, and `ls TODO` an unexpected-argument line.
 
 Surface (verb table deliberately small; unsupported forms simply aren't
 there — the standard `unknown operation` error, no bespoke refusals):
@@ -297,14 +307,23 @@ Rules specific to the general view:
   inheritance escape hatch** — identical semantics in both commands.
 - **D15 — `specs/blocks.md` → `specs/blocks-concept.md`** (done): the
   old Blockifier payload spec would otherwise shadow the command name.
+- **D16 — One addressing core, two table rows.** `address(view)` +
+  `ADDRESS_VIEWS` replaced duplicated handlers: grammar parsing, sha /
+  collision / audience resolution, ls scope→flatten→filter ordering,
+  add/plan, get/record shape, and the atomic write contract exist once.
+  `nt edit` will be a third row (plus its own planner), not a third
+  implementation.
 
 ## Exploration (not yet firm)
 
-- **E1 — `replace` subcommand** (Director-flagged): deterministic span
-  writes by address — `nt blocks Factory replace @a3086 "new content"`,
-  multi-line content spans, structural tokens rewritten around. The
-  placement rules above are designed for it; line-range planning
-  (`blockExtent`) already exists.
+- **E1 — `edit` subcommand** (Director-flagged, name settled): deterministic
+  content writes by address — `nt blocks Factory edit @a3086 "new content"`
+  (and `nt tasks edit …` via the same row), multi-line content spans,
+  structural tokens rewritten around. The placement rules above are
+  designed for it; line-range planning (`blockExtent`) already exists.
+  Identity consequence to design around: editing content re-shas the
+  block itself and every ancestor — the handle used is consumed by
+  success (identity is the content).
 - **E2 — Machine output**: `-f json` shapes for blocks; sha-keyed
   subagent queues; cross-page sha namespacing for journal sweeps
   (`seq 0 -7 | nt day | nt tasks --agent`).
@@ -315,6 +334,40 @@ Rules specific to the general view:
 - **E5 — Write concurrency**: mtime guard between listing and mutation.
 - **E6 — Q1 root fix**: repair `createBlock`'s destructure (changes
   `page --json` for everyone; the address layer already defends both).
+
+## One-way doors (decide before `edit` ships)
+
+These become expensive or impossible to revisit once addresses circulate
+in pages, queues, docs, and commit messages:
+
+1. **sha width (5 hex).** Widening later re-keys every address ever
+   quoted. 20 bits is ample per page (Factory: 60 blocks, ~0.1%
+   collision-pair odds) but a 1000-block page sits near 20% odds of
+   *some* true collision — which aborts its whole listing (D8). If the
+   graph will ever hold monster pages, 6 chars now is cheap; after
+   `edit` + citation culture, it is a breaking change.
+2. **Digest-rule freeze.** Every future tweak to what is/isn't hashed
+   (the `##`-is-content call, tag inclusion, the parent-sum identity)
+   silently re-keys all prior citations. The rules are coherent now;
+   `edit` will *write* the digested content — lock the contract before
+   the first handle round-trips through an edit.
+3. **Never write annotations into the graph.** `@sha` is display and
+   addressing, not content: `edit`/`add` must never splice a handle
+   token into a line, and pasted rendered listings must be treated as
+   quotes, not source. If handles leak into text, the digest counts
+   them (they're content), and quoted-vs-stored identity starts
+   colliding. Needs to be a stated norm now, maybe a digest-normalizer
+   question later.
+4. **Concurrent editing with the Logseq app.** File-backend writes
+   assume the file on disk is the truth at write time. If Logseq
+   desktop has the page open, its own autosave can clobber an `edit`
+   (bigger spans ⇒ worse than a marker flip) or serve stale renders.
+   Cheap guard (mtime check before write, refuse on drift) is trivial
+   today, awkward to retrofit into caller trust later.
+5. **`edit` handle-consumption** (follows from 2): success moves the
+   address (content changed). Silent-exit-0 + re-list works, but whether
+   `edit` returns the new handle (breaking silence) is a surface choice
+   best made before scripts start depending on either.
 
 ## TODO
 
@@ -331,18 +384,20 @@ Built (tasks) — kept for the record:
 - [x] D12/D13 rendering: child-block shas everywhere, `@sha` after
       priority, headings-lead rule defined for the blocks view.
 
-Pending (blocks + follow-ons):
+Built (blocks) — the general view:
 
-- [ ] `collectBlocks(blocks)` entry collection (all roots, tasks
-      included; preamble/title excluded) + `blocks` verb table
-      (`ls [@scope]`, `get`, `add`), flags, examples — reuse every
-      shared layer unchanged.
-- [ ] Heading-line rendering (`@sha ## Title`) in the blocks view.
-- [ ] `blocks-access::` (default `blocks-access:: human` when absent).
-- [ ] Unit tests: blocks digest parity (same task → same sha in both
-      commands), heading/section scoping, flat inheritance defeat.
-- [ ] Live proof: section-append (`add "Item" @heading append`) and
-      child-bullet `get` on Factory; zero-drift round-trips.
-- [ ] Rename `libs/page-tasks.js` → `libs/page-blocks.js` when blocks
-      lands (update imports).
-- [ ] E1 `replace` design pass (next spec cycle after blocks builds).
+- [x] `collectBlocks` + `blocks` verb table (`ls [@scope]`, `get`,
+      `add`), `blocks-access::`, heading-line rendering, page-level
+      plain prepend default.
+- [x] Shared `address(view)` core (D16): both commands are `ADDRESS_VIEWS`
+      rows; `libs/page-tasks.js` renamed `libs/page-blocks.js`;
+      `specs/page-tasks.tests.js` → `page-blocks.tests.js`.
+- [x] Parity + cascade proofs: same task → same sha in both views
+      (unit + live); `add` re-sha's ancestors exactly as designed.
+
+Pending (follow-ons):
+
+- [ ] Live dogfood pass on a working page (queues via `ls @sha`,
+      section appends), watching for placement edge cases.
+- [ ] E1 `edit` design pass — answer the one-way doors first.
+- [ ] E5 mtime guard (door 4).

@@ -73,10 +73,11 @@ function audienceOf(text) {
   return agent ? 'agent' : human ? 'human' : null;
 }
 
-// Page default audience from `task-access::` (human unless 'agent').
-export function pageAudience(blocks) {
+// Page default audience from a *-access property (human unless 'agent').
+// `task-access::` governs the ledger view; `blocks-access::` the content view.
+export function pageAudience(blocks, prop = 'task-access') {
   const props = (blocks.find(b => b.properties) || {}).properties || {};
-  const value = props['task-access'] ?? props['task-access'];
+  const value = props[prop];
   return normalizeLine(String(Array.isArray(value) ? value.join(' ') : value || '')).toLowerCase() === 'agent'
     ? 'agent' : 'human';
 }
@@ -134,7 +135,9 @@ export async function collectTasks(blocks) {
 function renderNode(node, indent, { plain }) {
   const pad = ' '.repeat(indent);
   const lines = [];
-  if (node.marker || node.text) lines.push(stateLine(node, plain, `${pad}- `));
+  if (node.marker || node.text) {
+    lines.push(stateLine(node, plain, isHeading(node) ? '' : `${pad}- `));
+  }
   lines.push(...node.body.map(l => `${pad}  ${normalizeLine(l)}`));
   for (const child of node.children) lines.push(...renderNode(child, indent + 2, { plain }));
   return lines;
@@ -143,7 +146,9 @@ function renderNode(node, indent, { plain }) {
 // @sha placement (specs/tasks.md "structure vs content"): the handle
 // follows all state tokens (bullet, marker, priority) and precedes
 // content; hashtags are content, so they stay in the tail. Every block
-// is block-addressable and annotated, not just tasks.
+// is block-addressable and annotated, not just tasks. A heading has no
+// structural lead (its `##` is content, D13), so the address comes
+// first: `@3f2a1 ## What must be present`.
 export function stateLine(node, plain, prefix = '') {
   let s = prefix;
   if (node.marker) s += `${node.marker} `;
@@ -153,13 +158,17 @@ export function stateLine(node, plain, prefix = '') {
   return s.replace(/\s+$/, '');
 }
 
+export function isHeading(node) {
+  return !node.marker && /^#{1,6}\s/.test(node.text);
+}
+
 export function renderTask(node, options = {}) {
   return renderNode(node, 0, options);
 }
 
 // One-line rendering (flat listings): the block alone, no subtree.
 export function renderLine(node, { plain } = {}) {
-  return stateLine(node, plain, '- ');
+  return stateLine(node, plain, isHeading(node) ? '' : '- ');
 }
 
 // Listing units one level under a scope: task children; non-task
@@ -179,6 +188,15 @@ export function flattenTasks(nodes) {
   const out = new Set();
   (function walk(list) {
     for (const n of list) { if (n.marker) out.add(n); walk(n.children); }
+  })(nodes);
+  return [...out];
+}
+
+// Same walk keeping every block (tasks included): the blocks --flat.
+export function flattenNodes(nodes) {
+  const out = new Set();
+  (function walk(list) {
+    for (const n of list) { if (n.text || n.marker) out.add(n); walk(n.children); }
   })(nodes);
   return [...out];
 }
@@ -212,12 +230,33 @@ export function parsePriorityArg(value) {
 export function findBySha(all, shaArg) {
   const want = String(shaArg || '').replace(/^@/, '').toLowerCase();
   const hits = all.filter(n => n.sha === want);
-  if (!hits.length) throw new Error(`No task @${want} on this page.`);
+  if (!hits.length) throw new Error(`No block @${want} on this page.`);
   if (hits.length > 1) {
     const list = hits.map(h => `  ${h.marker} ${h.text}`).join('\n');
     throw new Error(`Ambiguous @${want}; ${hits.length} tasks share it:\n${list}`);
   }
   return hits[0];
+}
+
+// General-view collection (`nt blocks`): every top-level content block is
+// an entry — headings, plain bullets, tasks. The title line and the
+// properties preamble are preBlock/header artifacts: never hashed,
+// never addressed, never listed (specs/tasks.md, Address Layer).
+export async function collectBlocks(blocks) {
+  const entries = [];
+  const all = [];
+  async function index(node) {
+    if (!all.includes(node)) all.push(node);
+    for (const child of node.children) await index(child);
+    return node;
+  }
+  for (const block of blocks) {
+    if (block.preBlock) continue;
+    if (!String(block.content || '').trim()) continue;
+    entries.push(await index(await toNode(block)));
+  }
+  assertNoCollisions(all);
+  return { entries, all };
 }
 
 // --- file-level marker rewrite for `set` ---------------------------------
@@ -263,8 +302,10 @@ function blockExtent(lines, start) {
 }
 
 // Plan an `add` insertion; returns { text, line } without touching the
-// file. node == null means page scope (the page is the parent).
-export function planAdd(fileText, node, manner, taskText) {
+// file. node == null means page scope (the page is the parent). prefix
+// decides what kind of line appears: tasks add '- TODO ' (default),
+// blocks add a plain '- '.
+export function planAdd(fileText, node, manner, taskText, prefix = '- TODO ') {
   const summary = String(taskText || '').replace(/\s+/g, ' ').trim();
   if (!summary) throw new Error('add needs a task summary.');
   if (!MANNERS.includes(manner)) throw new Error(`Unknown manner "${manner}". Expected ${MANNERS.join(', ')}.`);
@@ -296,7 +337,7 @@ export function planAdd(fileText, node, manner, taskText) {
       at = manner === 'prepend' ? i + 1 : e + 1;
     }
   }
-  lines.splice(at, 0, `${indent}- TODO ${summary}`);
+  lines.splice(at, 0, `${indent}${prefix}${summary}`);
   return { text: lines.join('\n'), line: at + 1 };
 }
 
