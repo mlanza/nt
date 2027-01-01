@@ -50,7 +50,7 @@ abstraction comes first, and `tasks` is its state-filtered projection.
     bullet-style structural token in this model; it is what the heading
     *says*. Consequence for rendering: since structural tokens lead a
     line and the address follows them, and a heading has no structural
-    lead, its address **precedes** the `##`: `@3f2a1 ## What must be
+    lead, its address **precedes** the `##`: `@3f2a1b ## What must be
     present` (D13).
 - **Never hashed, never addressed** — the page title line (`# Factory`)
   and the properties preamble. This layer mediates block *contents*, not
@@ -107,10 +107,10 @@ content word** — the handle belongs to the boundary zone between state
 and content:
 
 ```console
-- TODO [#B] @99d8e Develop [[Factory]] for the [[Atomic Way]]   task: marker, priority, then address
-- @a3086 Workflows or general flexibility                        plain bullet: address after the bullet
-- [#A] @f1e2d Continually mind and build… #Reminder #AI          priority without marker still leads content
-@3f2a1 ## What must be present                                   heading: ## is content; address precedes it
+- TODO [#B] @99d8e4 Develop [[Factory]] for the [[Atomic Way]]   task: marker, priority, then address
+- @a3086c Workflows or general flexibility                        plain bullet: address after the bullet
+- [#A] @f1e2d0 Continually mind and build… #Reminder #AI          priority without marker still leads content
+@3f2a1b ## What must be present                                   heading: ## is content; address precedes it
 ```
 
 This ordering is what makes `replace` mechanical: the address
@@ -240,16 +240,16 @@ nt tasks "Factory" --agent                  # agent audience
 nt tasks "Factory" --all ls TODO DOING      # no audience filter; open entries only (level-scoped)
 nt tasks "Factory" --flat                   # every block in task subtrees, one line each…
 nt tasks "Factory" ls TODO --flat           # …then filtered at every depth
-nt tasks "Factory" ls @a7a22                # one level inside a task's sub-hierarchy
-nt tasks "Factory" get @dfhed               # one task + subtree (audience-honoring)
-nt tasks "Factory" set DONE @dfhed          # state verbs, batch, marker-first
+nt tasks "Factory" ls @a7a22c                # one level inside a task's sub-hierarchy
+nt tasks "Factory" get @df4ed0               # one task + subtree (audience-honoring)
+nt tasks "Factory" set DONE @df4ed0          # state verbs, batch, marker-first
 nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing; gated by subtree state
 nt tasks "Factory" set DONE @ab12 --force   # claim anyway, open kids ride
-nt tasks "Factory" unset @dfhed             # marker → plain bullet
-nt tasks "Factory" priority B @dfhed        # [#B]; "-" clears; sha survives the edit
-nt tasks "Factory" add "New work" @dfhed append     # child (also: prepend|before|after; default prepend)
+nt tasks "Factory" unset @df4ed0             # marker → plain bullet
+nt tasks "Factory" priority B @df4ed0        # [#B]; "-" clears; sha survives the edit
+nt tasks "Factory" add "New work" @df4ed0 append     # child (also: prepend|before|after; default prepend)
 nt tasks "Factory" add "Top thing"          # page-level default prepend
-nt tasks "Factory" replace @dfhed "reworded"  # prints the NEW @sha (D18)
+nt tasks "Factory" replace @df4ed0 "reworded"  # prints the NEW @sha (D18)
 nt tasks "Factory" clear                    # drop DONE/CANCELED entries + subtrees
 ```
 
@@ -296,12 +296,12 @@ there — the standard `unknown operation` error, no bespoke refusals):
 ```console
 nt blocks "Factory"                         # top-level blocks, full subtrees, default audience
 nt blocks "Factory" --agent                 # blocks-access:: + #Agent/#Human rules
-nt blocks "Factory" ls @3f2a1               # one level inside a heading's section (any block scopes)
-nt blocks "Factory" ls @a7a22 --flat        # every block under a task, one line each
-nt blocks "Factory" get @a3086              # any block, task or not, with its subtree
-nt blocks "Factory" add "Detail" @a3086 after    # sibling of a plain child block
-nt blocks "Factory" replace @a3086 "rewritten"   # content span swap; prints new @sha
-nt blocks "Factory" add "Item" @3f2a1 append     # bullet under a heading (section edit!)
+nt blocks "Factory" ls @3f2a1b               # one level inside a heading's section (any block scopes)
+nt blocks "Factory" ls @a7a22c --flat        # every block under a task, one line each
+nt blocks "Factory" get @a3086c              # any block, task or not, with its subtree
+nt blocks "Factory" add "Detail" @a3086c after    # sibling of a plain child block
+nt blocks "Factory" replace @a3086c "rewritten"   # content span swap; prints new @sha
+nt blocks "Factory" add "Item" @3f2a1b append     # bullet under a heading (section edit!)
 nt blocks Factory clear                     # not supported: clear is ledger semantics
 ```
 

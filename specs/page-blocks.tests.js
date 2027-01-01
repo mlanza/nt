@@ -100,8 +100,8 @@ Deno.test('get resolves nested task shas; missing and ambiguous collide loudly',
   const { all } = await ledger();
   const nested = all.find(t => t.text === 'Nested task');
   if (findBySha(all, `@${nested.sha}`) !== nested) throw new Error('nested sha address');
-  try { findBySha(all, '@fffff'); throw new Error('expected miss'); }
-  catch (error) { if (!/No block @fffff/.test(error.message)) throw error; }
+  try { findBySha(all, '@ffffff'); throw new Error('expected miss'); }
+  catch (error) { if (!/No block @ffffff/.test(error.message)) throw error; }
   const dup = await ledger('- TODO twin\n- TODO twin\n');
   try { findBySha(dup.all, `@${dup.all[0].sha}`); throw new Error('expected ambiguity'); }
   catch (error) { if (!/Ambiguous/.test(error.message)) throw error; }
@@ -319,15 +319,15 @@ Deno.test('duplicate tasks render fine; only different-content-same-sha collides
   if (dup.tasks.length !== 2) throw new Error('identical twins should both list');
   assertNoCollisions(dup.all); // must not throw
   const fake = [
-    { sha: 'abcde', digest: 'first thing' },
-    { sha: 'abcde', digest: 'second thing' },
-    { sha: 'fghij', digest: 'ok' },
-    { sha: 'fghij', digest: 'ok' },
+    { sha: 'abcdef', digest: 'first thing' },
+    { sha: 'abcdef', digest: 'second thing' },
+    { sha: '987654', digest: 'ok' },
+    { sha: '987654', digest: 'ok' },
   ];
   const hits = findCollisions(fake);
-  if (hits.length !== 1 || hits[0].sha !== 'abcde') throw new Error(JSON.stringify(hits));
+  if (hits.length !== 1 || hits[0].sha !== 'abcdef') throw new Error(JSON.stringify(hits));
   try { assertNoCollisions(fake); throw new Error('expected throw'); }
-  catch (error) { if (!/hash collision.*@abcde/s.test(error.message)) throw error; }
+  catch (error) { if (!/hash collision.*@abcdef/s.test(error.message)) throw error; }
 });
 
 Deno.test('rewriteMarker edits only the target line and preserves structure', () => {

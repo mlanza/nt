@@ -1583,16 +1583,16 @@ program
   .example('List agent-facing tasks', 'nt tasks "Factory" --agent')
   .example('Open work only', 'nt tasks "Factory" ls TODO DOING')
   .example('Every task at any depth, one line each', 'nt tasks "Factory" --flat')
-  .example('Sub-hierarchy listing', 'nt tasks "Factory" ls @a7a22 TODO')
-  .example('One task with its subtasks', 'nt tasks "Factory" get @dfhed')
-  .example('Advance a task', 'nt tasks "Factory" set DONE @dfhed')
-  .example('Advance several at once', 'nt tasks "Factory" set DOING @dfhed @a4746')
-  .example('Drop the marker (plain bullet)', 'nt tasks "Factory" unset @dfhed')
+  .example('Sub-hierarchy listing', 'nt tasks "Factory" ls @a7a22c TODO')
+  .example('One task with its subtasks', 'nt tasks "Factory" get @df4ed0')
+  .example('Advance a task', 'nt tasks "Factory" set DONE @df4ed0')
+  .example('Advance several at once', 'nt tasks "Factory" set DOING @df4ed0 @a4746e')
+  .example('Drop the marker (plain bullet)', 'nt tasks "Factory" unset @df4ed0')
   .example('Add a task (top of page, the default)', 'nt tasks "Factory" add "Try the sprite runtime"')
-  .example('Add under a task', 'nt tasks "Factory" add "Sketch the loop" @a7a22 append')
-  .example('Add beside a task', 'nt tasks "Factory" add "Retire the old queue" @a7a22 after')
+  .example('Add under a task', 'nt tasks "Factory" add "Sketch the loop" @a7a22c append')
+  .example('Add beside a task', 'nt tasks "Factory" add "Retire the old queue" @a7a22c after')
   .example('Drop finished work', 'nt tasks "Factory" clear')
-  .example('Set priority (sha survives; - clears it)', 'nt tasks "Factory" priority B @a7a22 @ecc45')
+  .example('Set priority (sha survives; - clears it)', 'nt tasks "Factory" priority B @a7a22c @ecc459')
   .action(pipeable(tasks));
 
 program
@@ -1606,9 +1606,9 @@ program
   .option('--plain', 'Render blocks verbatim; omit @sha annotations')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .example('List a page\'s blocks', 'nt blocks "Factory"')
-  .example('Inside a section', 'nt blocks "Factory" ls @3f2a1')
-  .example('One block with its subtree', 'nt blocks "Factory" get @a3086')
-  .example('Append a bullet to a section', 'nt blocks "Factory" add "New item" @3f2a1 append')
+  .example('Inside a section', 'nt blocks "Factory" ls @3f2a1b')
+  .example('One block with its subtree', 'nt blocks "Factory" get @a3086c')
+  .example('Append a bullet to a section', 'nt blocks "Factory" add "New item" @3f2a1b append')
   .example('Flat, agent view', 'nt blocks "Factory" --flat --agent')
   .action(pipeable(blockscmd));
 

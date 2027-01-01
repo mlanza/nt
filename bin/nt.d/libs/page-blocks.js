@@ -159,7 +159,7 @@ function renderNode(node, indent, { plain }) {
 // content; hashtags are content, so they stay in the tail. Every block
 // is block-addressable and annotated, not just tasks. A heading has no
 // structural lead (its `##` is content, D13), so the address comes
-// first: `@3f2a1 ## What must be present`.
+// first: `@3f2a1b ## What must be present`.
 export function stateLine(node, plain, prefix = '') {
   let s = prefix;
   if (node.marker) s += `${node.marker} `;
