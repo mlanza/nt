@@ -1,3 +1,2 @@
-dev
-dev-*
-file-backend
+*
+!main
