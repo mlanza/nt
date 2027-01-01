@@ -8,9 +8,9 @@ import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
 import { collectTasks, collectBlocks, digestOf, filterTasks, findBySha, flattenNodes, flattenTasks, MANNERS, needsForce, openDescendants, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, planReplace, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits, sha6 } from "./libs/page-blocks.js";
 import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
-import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
+import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePreamble, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
-import { join, normalize } from "./libs/fs-path.js";
+import { join, normalize, dirname } from "./libs/fs-path.js";
 
 const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
 const NOTE_CONFIG = normalize(Deno.env.get("NOTE_CONFIG") ?? join(HOME, '.config', 'nt', 'config.toml'));
@@ -804,7 +804,12 @@ function address(view) {
   const spec = ADDRESS_VIEWS[view];
   return function(options) {
     return function(given, operation = 'ls', ...args) {
-      if (!given) return Task.rejected(new Guidance(`nt ${view} needs a page term, e.g. nt ${view} "Factory".`));
+      if (!given) return Task.rejected(new Guidance(`nt ${view} needs a page term (e.g. nt ${view} "Factory"), or pipe the page on stdin.`));
+      // Detached pages: the page arrives as { content } (piped stdin)
+      // instead of a term to locate. Reads run on the parsed tree; no
+      // graph lookup, no file touched. CQS: queries print their
+      // results, commands print the modified page (D20).
+      const detached = typeof given === 'object';
       // Contract (specs/tasks.md): success exits 0, side effects silent;
       // any problem exits 1 and states the issue on stdout.
       return new Task(async function(reject, resolve) {
@@ -814,9 +819,14 @@ function address(view) {
           resolve([`${prefix} ${String(ex?.message ?? ex).replace(new RegExp(`^${prefix}\s*`), '')}`.trim()]);
         };
         try {
-          const name = await promise(tskNamed(given));
-          const tree = name ? await promise(tskGetPage(name, { format: 'tree' })) : null;
-          if (!tree) return fail(`no page matching "${given}".`);
+          let tree;
+          if (detached) {
+            tree = LogseqPage.parse(given.content);
+          } else {
+            const name = await promise(tskNamed(given));
+            tree = name ? await promise(tskGetPage(name, { format: 'tree' })) : null;
+            if (!tree) return fail(`no page matching "${given}".`);
+          }
           const { entries, all } = await spec.collect(tree);
           const audience = options.all ? 'all'
             : options.agent ? 'agent'
@@ -857,22 +867,24 @@ function address(view) {
           }
 
           if (operation === 'replace') {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} replace`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} replace`));
             if (args.length < 2) return fail(`usage: nt ${view} "Page" replace @sha "new content…"`);
             const node = findBySha(all, args[0]); // addressing bypasses audience (D10)
             const { filePath, text: source, mtime } = await readSource();
             const plan = planReplace(source, node, args.slice(1).join(' '));
             if (plan === null) return fail(`@${node.sha} already says exactly that; nothing was replaced.`);
             // TOCTOU guard: abort if the file moved under us mid-plan
-            const now = (await Deno.stat(filePath)).mtime.getTime();
-            if (now !== mtime) return fail('file changed under us; nothing was written.');
-            await Deno.writeTextFile(filePath, plan.text);
+            if (filePath) {
+              const now = (await Deno.stat(filePath)).mtime.getTime();
+              if (now !== mtime) return fail('file changed under us; nothing was written.');
+            }
             const newSha = await sha6(digestOf(plan.node));
-            return resolve([`@${newSha}`]); // the one verb that speaks: the handle moved
+            // detached: the page itself is the return (CQS), not the tag
+            return commit(filePath, plan.text, [`@${newSha}`]); // the one verb that speaks: the handle moved
           }
 
           if (operation === 'add') {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} add`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} add`));
             if (!args.length) return fail(`usage: nt ${view} "Page" add "${spec.addNoun}" [@sha] [manner]`);
             const [content, ...rest] = args;
             const shaArgs = rest.filter(a => a.startsWith('@'));
@@ -887,12 +899,11 @@ function address(view) {
             const node = shaArgs.length ? findBySha(all, shaArgs[0]) : null; // placement bypasses audience (D10)
             const { filePath, text: source } = await readSource();
             const { text } = planAdd(source, node, manner, content, spec.addPrefix);
-            await Deno.writeTextFile(filePath, text);
-            return resolve([]); // silent success
+            return commit(filePath, text); // silent success (graph) / the modified page (detached)
           }
 
           if (operation === 'rm') {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} rm`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} rm`));
             if (args.length !== 1 || !args[0]?.startsWith('@')) return fail(`usage: nt ${view} "Page" rm @sha [--force]`);
             const node = findBySha(all, args[0]); // addressing bypasses audience (D10)
             // children gate: a block is the sum of its subtree, so dropping
@@ -902,14 +913,15 @@ function address(view) {
             const { filePath, text: source, mtime } = await readSource();
             const { text } = planClear(source, [node]); // whole extent, subtree and trailing blanks
             // TOCTOU guard: abort if the file moved under us mid-plan
-            const now = (await Deno.stat(filePath)).mtime.getTime();
-            if (now !== mtime) return fail('file changed under us; nothing was written.');
-            await Deno.writeTextFile(filePath, text);
-            return resolve([]); // silent success
+            if (filePath) {
+              const now = (await Deno.stat(filePath)).mtime.getTime();
+              if (now !== mtime) return fail('file changed under us; nothing was written.');
+            }
+            return commit(filePath, text); // silent success (graph) / the modified page (detached)
           }
 
           if (spec.stateVerbs && (operation === 'set' || operation === 'unset')) {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} ${operation}`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} ${operation}`));
             const shas = operation === 'set' ? args.slice(1) : args;
             if (!shas.length) return fail(`usage: nt ${view} "Page" ${operation} ${operation === 'set' ? '<MARKER> ' : ''}@sha [@sha ...]`);
             const marker = operation === 'set' ? parseMarkerArg(args[0]) : null;
@@ -934,12 +946,11 @@ function address(view) {
             const { filePath, text: source } = await readSource();
             let text = source;
             for (const node of nodes) ({ text } = rewriteMarker(text, node, marker));
-            await Deno.writeTextFile(filePath, text);
-            return resolve([]); // silent success; exit 0 is the receipt
+            return commit(filePath, text); // exit 0 is the receipt (graph) / the page (detached)
           }
 
           if (spec.stateVerbs && operation === 'priority') {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} priority`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} priority`));
             if (args.length < 2) return fail(`usage: nt ${view} "Page" priority <A|B|C|-> @sha [@sha ...]`);
             const priority = parsePriorityArg(args[0]);
             const nodes = uniqueNodes(all, args.slice(1), fail);
@@ -949,20 +960,18 @@ function address(view) {
             const { filePath, text: source } = await readSource();
             let text = source;
             for (const node of nodes) ({ text } = rewritePriority(text, node, priority));
-            await Deno.writeTextFile(filePath, text);
-            return resolve([]);
+            return commit(filePath, text);
           }
 
           if (spec.stateVerbs && operation === 'clear') {
-            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} clear`));
+            if (!detached && !useFileBackend()) return fail(guidanceRequiresApi(`${view} clear`));
             // Entry-scoped, state-scoped (D10): top-level finished tasks
             // ride out with subtrees; nested lines of kept parents stay.
             const finished = entries.filter(t => t.marker === 'DONE' || t.marker === 'CANCELED');
             if (!finished.length) return fail('nothing to clear (no DONE or CANCELED tasks).');
             const { filePath, text: source } = await readSource();
             const { text } = planClear(source, finished);
-            await Deno.writeTextFile(filePath, text);
-            return resolve([]);
+            return commit(filePath, text);
           }
 
           fail(`unknown operation "${operation}"; expected ${spec.verbList}.`);
@@ -972,10 +981,18 @@ function address(view) {
 
         // shared file plumbing for mutating verbs (throws route through fail)
         async function readSource() {
+          if (detached) return { filePath: null, text: given.content }; // no file; stdin is the source
           const { path: filePath } = await identify(given);
           if (!filePath || !(await exists(filePath))) throw new Error(`could not locate the file for "${given}".`);
           const stat = await Deno.stat(filePath);
           return { filePath, text: await Deno.readTextFile(filePath), mtime: stat.mtime.getTime() };
+        }
+        // write-back sink: graph pages write the file once (silent
+        // success, optional receipt); a detached page has no file — the
+        // command returns the modified page on stdout (D20, CQS).
+        function commit(filePath, text, receipt) {
+          if (!filePath) return resolve([text.replace(/\s+$/, '')]);
+          return Deno.writeTextFile(filePath, text).then(() => resolve(receipt ?? []));
         }
         function uniqueNodes(register, shaArgs) {
           const nodes = [];
@@ -992,6 +1009,41 @@ function address(view) {
 
 const tasks = address('tasks');
 const blockscmd = address('blocks');
+
+// Intake for the addressed views. A term on the command line locates
+// content in the graph, as always. With no term, piped stdin is read
+// whole (blank lines are structure — incoming()'s line-per-name walk
+// cannot carry it): if it parses into blocks, the page is worked
+// detached; if not, the lines are terms piped the old way (D20).
+const ADDRESS_VERBS = ['ls', 'get', 'set', 'unset', 'priority', 'add', 'replace', 'rm', 'clear'];
+// A page shape test (not a full parse): any bullet, heading, or property
+// line means the pipe can carry blocks; plain term lines (names, dates)
+// never match. Keeps term-piping from parsing (and parser warnings) per
+// line, and lets blank lines survive into detached mode intact.
+function looksLikePage(text) {
+  return /^\s*(?:[-*+]\s|#{1,6}\s|[^\s:]+::\s)/m.test(text);
+}
+
+function pageIn(g, view) {
+  return async function (options, ...args) {
+    const f = g(options);
+    const run = tsk => promise(tsk.map(fmt(options))).catch(abort).then(println);
+    if (Deno.isatty(Deno.stdin.rid) || (args[0] && !ADDRESS_VERBS.includes(args[0]))) {
+      return run(f(...args)); // graph page (or today's no-term guidance)
+    }
+    const text = await new Response(Deno.stdin.readable).text();
+    const lines = text.split('\n').filter(l => l.trim());
+    if (!looksLikePage(text)) {
+      // the pipe holds terms, as it always has
+      if (!lines.length) return run(f(...args));
+      for (const line of lines) await run(f(line, ...args));
+      return;
+    }
+    return run(f({ content: text }, ...args));
+  };
+}
+const tasksCmd = pageIn(tasks, 'tasks');
+const blocksCmd = pageIn(blockscmd, 'blocks');
 
 
 function ident(){
@@ -1588,7 +1640,7 @@ program
 
 program
   .command('tasks')
-  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], replace @sha \"content\" (prints the new @sha), rm @sha, clear. set DONE is gated: every task beneath must be DONE/CANCELED first (recursively) unless --force; CANCELED needs no force. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default append, before/after need @sha. clear drops DONE/CANCELED entries with their subtrees. rm drops one addressed block whole (its subtree included); it refuses when children exist unless --force. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
+  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], replace @sha \"content\" (prints the new @sha), rm @sha, clear. set DONE is gated: every task beneath must be DONE/CANCELED first (recursively) unless --force; CANCELED needs no force. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default append, before/after need @sha. clear drops DONE/CANCELED entries with their subtrees. rm drops one addressed block whole (its subtree included); it refuses when children exist unless --force. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both. Detached pages: omit the page term and pipe the page on stdin to act on content outside the graph — queries answer as usual, commands print the modified page (nothing is written; land it with nt graft).`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (tasks tagged #Human are hidden)')
   .option('--human', 'Present to a human (tasks tagged #Agent are hidden)')
@@ -1612,11 +1664,13 @@ program
   .example('Drop finished work', 'nt tasks "Factory" clear')
   .example('Drop one task with its subtree', 'nt tasks "Factory" rm @df4ed0 --force')
   .example('Set priority (sha survives; - clears it)', 'nt tasks "Factory" priority B @a7a22c @ecc459')
-  .action(pipeable(tasks));
+  .example('List a detached page', 'nt tasks < drafts/plan.md ls TODO')
+  .example('Advance a detached task (modified page comes back out)', 'nt tasks < drafts/plan.md set DONE @df4ed0 > drafts/plan.new.md')
+  .action(tasksCmd);
 
 program
   .command('blocks')
-  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get, add, replace, and rm (replace prints the new @sha). Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks; rm removes one addressed block whole and refuses when children exist unless --force.`)
+  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get, add, replace, and rm (replace prints the new @sha). Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks; rm removes one addressed block whole and refuses when children exist unless --force. Detached pages: omit the page term and pipe the page on stdin to act on content outside the graph — queries answer as usual, commands print the modified page (nothing is written; land it with nt graft).`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (blocks tagged #Human are hidden)')
   .option('--human', 'Present to a human (blocks tagged #Agent are hidden)')
@@ -1631,7 +1685,64 @@ program
   .example('Append a bullet to a section', 'nt blocks "Factory" add "New item" @3f2a1b append')
   .example('Remove a leaf block', 'nt blocks "Factory" rm @a3086c')
   .example('Flat, agent view', 'nt blocks "Factory" --flat --agent')
-  .action(pipeable(blockscmd));
+  .example('List a detached page', 'cat drafts/plan.md | nt blocks')
+  .example('Append to a detached page (modified page comes back out)', 'nt blocks < drafts/plan.md add "Detail" > drafts/plan.new.md')
+  .action(blocksCmd);
+
+// Graft: a detached page (a file anywhere — worked over by nt tasks/blocks
+// via stdin) lands in the graph. The file moves, not a copy of it: the
+// detached draft stops existing where it was (--copy leaves it). Name is
+// the explicit argument, else the file's title:: preamble property; with
+// neither there is nothing to graft under, so the command refuses.
+async function graft(options, from, given) {
+  try {
+    let text;
+    try {
+      text = await Deno.readTextFile(from);
+    } catch {
+      throw new Guidance(`no page file at '${from}'.`);
+    }
+    if (!useFileBackend()) throw guidanceRequiresApi('graft');
+    const declared = parsePreamble(text).get('title');
+    const title = given || (declared && (parsePropList(declared)[0] ?? declared));
+    if (!title) throw new Guidance(`nt graft needs a page name: pass one, or add a title:: property to '${from}'.`);
+    const { name, path: dest } = await identify(title);
+    if (!dest) throw new Error(`could not resolve a path for page "${title}".`);
+    if (!options.overwrite && await exists(dest)) {
+      throw new Guidance(`page '${name}' already exists at ${dest}; pass --overwrite to replace it.`);
+    }
+    await Deno.mkdir(dirname(dest), { recursive: true });
+    if (options.copy) {
+      await Deno.copyFile(from, dest);
+    } else {
+      try {
+        await Deno.rename(from, dest);
+      } catch {
+        await Deno.copyFile(from, dest); // different device: relocate by copy+remove
+        await Deno.remove(from);
+      }
+    }
+    console.log(`✅ Grafted '${name}' ${options.copy ? 'copied' : 'moved'} → ${dest}`);
+  } catch (error) {
+    // same voice as the addressing core: problems on stdout, exit 1 —
+    // graft is driven by agents working detached pages, not only hands
+    Deno.exitCode = 1;
+    const text = String(error?.message ?? error).replace(/^nt graft:\s*/, '');
+    console.log(`nt graft: ${text}`);
+  }
+}
+
+program
+  .command('graft')
+  .description(`Move a detached page into the graph\n\nThe file lands at its page path (pages/… or journals/…) and is moved, not copied, unless --copy — what you worked detached is exactly what lands, byte for byte. The page name is the argument, else the file's title:: preamble property; with neither the command refuses (nothing to graft under). Refuses when the page already exists unless --overwrite. Works with pages shaped by nt tasks / nt blocks in stdin mode (queries answer, commands print the modified page).`)
+  .arguments('<path> [name]')
+  .option('--copy', 'Copy into the graph; leave the original where it is')
+  .option('--overwrite', 'Replace the page if it already exists')
+  .example('Graft using the file\'s title:: property', 'nt graft drafts/plan.md')
+  .example('Graft under an explicit name', 'nt graft drafts/plan.md "Factory"')
+  .example('Keep the draft in place too', 'nt graft drafts/plan.md Factory --copy')
+  .example('Work detached, then land it', 'nt tasks < drafts/plan.md set DONE @df4ed0 > drafts/plan.new.md && nt graft drafts/plan.new.md Factory')
+  .action(graft);
 
 program
   .command('post')

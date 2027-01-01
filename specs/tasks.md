@@ -156,6 +156,14 @@ structural tokens are rewritten verbatim around the new content.
 - **All-or-nothing**: all sha addressing, state validation, and in-tree
   rewrite planning happen in memory; the file is written once, or not at
   all.
+- **Detached exception** (D20): when the page arrives on stdin rather
+  than as a located page, there is no file to write. CQS governs the
+  output instead: queries (`ls`, `get`) answer as usual; commands print
+  the **whole modified page** (the one exception to silence — the page
+  itself replaces the silent-write contract, so `replace` prints the
+  page rather than a bare new sha; a follow-up listing derives the sha).
+  Errors still exit 1 with the same prefixed-stdout voice, and the
+  original stdin is never touched.
 - **No-op refusal**: a write that would change nothing (`set M` on a
   task already at `M`, `priority A` on an `[#A]` block, `clear` with
   nothing finished) rejects with exit 1. A caller that believes it
@@ -199,7 +207,8 @@ content span** and nothing else:
 
 Verified on this branch (`dev-tasks`); file backend
 (`~/.config/nt/config.toml`). 23 unit tests in
-`specs/page-blocks.tests.js`; full suite 83/83.
+`specs/page-blocks.tests.js`; full suite 101/101 (adds
+`specs/detached.tests.js`).
 
 - `bin/nt` dispatches `nt <sub>` to `bin/nt.d/<sub>.*` else `note.js <sub>`;
   `tasks` lives in `note.js` (D1). note.js's argv rewrite maps
@@ -222,9 +231,11 @@ Verified on this branch (`dev-tasks`); file backend
   two implementations (D16).
 - Ops built — `tasks`: `ls [@scope] [MARKER...]`, `get`, `set`, `unset`,
   `priority`, `add`, `replace`, `clear`; `blocks`: `ls [@scope]`, `get`,
-  `add`, `replace`.
+  `add`, `replace`, `rm`.
   Both: `--flat`, `--plain`, `--agent/--human/--all`, `-f json`; the
-  legacy argv rewrite skips both commands (D3).
+  legacy argv rewrite skips both commands (D3). Both accept a detached
+  page on stdin when the term is omitted (`pageIn`, D20); `nt graft`
+  lands detached files (D21).
 
 ## `nt tasks` — the ledger view (built)
 
@@ -247,6 +258,8 @@ nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing; gated by subtree s
 nt tasks "Factory" set DONE @ab12 --force   # claim anyway, open kids ride
 nt tasks "Factory" unset @df4ed0             # marker → plain bullet
 nt tasks "Factory" priority B @df4ed0        # [#B]; "-" clears; sha survives the edit
+nt tasks < drafts/plan.md ls TODO           # detached page on stdin (D20)
+nt tasks < drafts/plan.md set DONE @df4ed0   # detached: prints the modified page
 nt tasks "Factory" add "New work" @df4ed0 prepend    # child (also: append|before|after; default append)
 nt tasks "Factory" add "Bottom thing"         # page-level default append
 nt tasks "Factory" replace @df4ed0 "reworded"  # prints the NEW @sha (D18)
@@ -308,6 +321,8 @@ nt blocks "Factory" replace @a3086c "rewritten"   # content span swap; prints ne
 nt blocks "Factory" add "Item" @3f2a1b append     # bullet under a heading (section edit!)
 nt blocks "Factory" rm @a3086c               # drop one block whole; --force if it has children
 nt blocks Factory clear                     # not supported: clear is ledger semantics
+nt blocks < drafts/plan.md add "Detail"     # detached (D20): prints the modified page
+nt graft drafts/plan.md Factory             # land it: move the file into the graph (D21)
 ```
 
 Rules specific to the general view:
@@ -412,6 +427,30 @@ Rules specific to the general view:
   parent is exactly what a force-claim or a cleanup pass should see).
   `--force` never edits the subtree — it trusts the caller's judgment
   and lets the tree keep the evidence.
+- **D20 — Detached pages: stdin is a page source, CQS is its contract.**
+  (Director) "This just changes how the page content is supplied, makes
+  it modular." Omitting the page term makes the piped page the subject:
+  `address(view)` accepts `{ content }` beside a term, tree via
+  `LogseqPage.parse`, planners unchanged (they were always pure over
+  text). Intake (`pageIn`) reads stdin **whole** — blank lines are
+  structure, so `incoming()`'s line-per-name walk cannot carry a page —
+  and shapes the pipe: text containing any bullet/heading/property line
+  is a page; plain lines stay terms (the legacy `nt day | nt tasks`
+  pattern survives, unparseable noise never parses into blocks anyway).
+  Queries answer, commands return the modified page (see Atomic write
+  contract). Same content, same shas. Writes bypass the file-backend
+  gate — there is no file, so nothing can half-land.
+- **D21 — `nt graft <path> [name]` moves the file; name from argument or
+  `title::`.** (Director) "graft moves the original unless --copy." The
+  detached→graft loop: work anywhere, land byte-for-byte. Name is the
+  argument, else the file's `title::` preamble property (parsed via
+  `parsePreamble`/`parsePropList`), else refuse — a `.md` file does not
+  get to claim a page name it never stated. The target comes from
+  `identify(name)`, so aliases, journals, and namespace encoding
+  (`%2F`) follow the graph's own rules; a clash refuses unless
+  `--overwrite`. Move, not copy: the detached page stops existing where
+  it was (`--copy` keeps the draft). Cross-device rename falls back to
+  copy+remove.
 
 ## Exploration (not yet firm)
 
@@ -495,5 +534,12 @@ Pending (follow-ons):
 - [x] Subtree gate on set DONE (D19): recursive open-descendant check
       through containers, `--force`, CANCELED ungated, batch-aware
       blockers list with handles.
+- [x] Detached pages (D20): page term optional; piped page content
+      worked in memory; queries answer, commands print the modified
+      page; intake shape test keeps term-piping alive.
+- [x] `nt graft <path> [name]` (D21): move (or `--copy`), `title::`
+      fallback, `identify`-resolved target, clash needs `--overwrite`.
+- [ ] `nt valid`: shape validator for detached/candidate pages (napkins:
+      round-trip diff as the backbone); graft calls it before moving.
 - [ ] E1 `edit` design pass — answer the one-way doors first.
 - [ ] E5 mtime guard (door 4).
