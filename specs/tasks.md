@@ -61,7 +61,12 @@ abstraction comes first, and `tasks` is its state-filtered projection.
 - `digest` of a block = its own content line(s), marker and priority
   stripped, plus **all descendant blocks likewise**, property lines
   dropped, each line whitespace-normalized, joined by `\n`, indent-free.
-  Hashtags included (see above).
+  Hashtags included (see above). **Every task node leads its digest with
+  the literal token `TODO `** regardless of actual marker (D17): state
+  stays irrelevant (TODO and DONE wordings hash identically) while a
+  task and an otherwise-identical note can never collide, in either
+  view. The lead is per-node: nested tasks carry theirs inside a
+  parent's sum, so `task X under note` ≠ `note X under note` too.
 - **The composition identity** (the rule, stated as the recursion it
   is): *a parent's digest is its own content plus the sum of its
   children's digests, in document order — minus the bits we don't sha
@@ -71,7 +76,7 @@ abstraction comes first, and `tasks` is its state-filtered projection.
   what makes subtree coverage uniform from tasks to headings, and it is
   unit-asserted (`digest is compositional`) so the blocks build cannot
   drift.
-- `sha` = first **5 hex chars of SHA-256(digest)**. Identity by content:
+- `sha` = first **6 hex chars of SHA-256(digest)** (D17). Identity by content:
   two blocks with one digest share one address (fine — see collisions);
   state edits (`set`, `unset`, `priority`) never move an address, so a
   handle stays valid across the state churn it caused.
@@ -313,6 +318,14 @@ Rules specific to the general view:
   add/plan, get/record shape, and the atomic write contract exist once.
   `nt edit` will be a third row (plus its own planner), not a third
   implementation.
+- **D17 — 6-hex shas, and the `TODO ` digest lead.** Door 1 closed at
+  six characters (≈ 16.7M): a 1000-block page's true-collision odds
+  drop from ~20% to ~3%, still human-typeable as `@dfhed1`. Every task
+  node leads its digest with the literal `TODO ` so tasks and
+  identically worded notes are different things forever — state
+  invariance (`set` can't move an address) survives because the lead
+  token is fixed, not the marker. Consequence: this rule changed all
+  shas (accepted pre-circulation; doors 1–2 close cheaply only *now*).
 
 ## Exploration (not yet firm)
 
@@ -340,12 +353,7 @@ Rules specific to the general view:
 These become expensive or impossible to revisit once addresses circulate
 in pages, queues, docs, and commit messages:
 
-1. **sha width (5 hex).** Widening later re-keys every address ever
-   quoted. 20 bits is ample per page (Factory: 60 blocks, ~0.1%
-   collision-pair odds) but a 1000-block page sits near 20% odds of
-   *some* true collision — which aborts its whole listing (D8). If the
-   graph will ever hold monster pages, 6 chars now is cheap; after
-   `edit` + citation culture, it is a breaking change.
+1. ~~**sha width (5 hex)**~~ — **closed by D17: six chars.**
 2. **Digest-rule freeze.** Every future tweak to what is/isn't hashed
    (the `##`-is-content call, tag inclusion, the parent-sum identity)
    silently re-keys all prior citations. The rules are coherent now;

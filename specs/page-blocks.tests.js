@@ -212,16 +212,32 @@ Deno.test('parsePriorityArg: A|B|C or -, strict otherwise', () => {
   }
 });
 
-Deno.test('digest is compositional: parent = own content + children digests, stripped bits aside', async () => {
+Deno.test('digest is compositional: parent = TODO lead + own content + children digests', async () => {
   const { tasks } = await ledger('- TODO Parent line\n  - note body\n  - DOING [#A] Kid\n    - TODO Grandkid\n  - Second kid\n  id:: skip-me\n');
   const p = tasks[0];
   if (p.body.length) throw new Error('expected no direct body lines');
   const own = [p.text].filter(Boolean).join('\n');
   const kids = p.children.map(c => digestOf(c)).filter(Boolean);
-  if (digestOf(p) !== [own, ...kids].join('\n')) throw new Error(JSON.stringify(digestOf(p)));
+  if (digestOf(p) !== `TODO ${[own, ...kids].join('\n')}`) throw new Error(JSON.stringify(digestOf(p)));
+  // nested task leads too; nested note does not
+  const kid = p.children.find(c => c.text.includes('Kid'));
+  if (!digestOf(kid).startsWith('TODO ')) throw new Error('nested task lost its lead');
+  const note = p.children.find(c => c.text === 'note body');
+  if (digestOf(note).startsWith('TODO ')) throw new Error('note gained a lead');
   // the identity must survive the un-sha'd bits: kid's DOING [#A] is invisible inside the parent sum
   const swapped = await ledger('- TODO Parent line\n  - note body\n  - DONE [#C] Kid\n    - TODO Grandkid\n  - Second kid\n  id:: skip-me\n');
   if (swapped.tasks[0].sha !== p.sha) throw new Error('state bled through the composition');
+});
+
+Deno.test('a task and an otherwise-identical note never share an address (D17)', async () => {
+  const { all } = await collectBlocks(LogseqPage.parse('- TODO Twin\n- Twin\n- DONE Twin\n'));
+  const shas = all.map(n => n.sha);
+  if (new Set(shas).size !== 2) throw new Error(JSON.stringify(shas)); // task|task|note -> task lead dedups TODO/DONE, note separate
+  const task = all.find(n => n.marker === 'TODO');
+  const done = all.find(n => n.marker === 'DONE');
+  const note = all.find(n => !n.marker);
+  if (task.sha !== done.sha) throw new Error('marker state split a task address');
+  if (note.sha === task.sha) throw new Error('note collided with identically worded task');
 });
 
 Deno.test('duplicate tasks render fine; only different-content-same-sha collides', async () => {

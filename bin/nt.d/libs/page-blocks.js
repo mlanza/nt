@@ -1,6 +1,6 @@
 // Task presentation for `nt tasks` (see specs/tasks.md).
 // Reuses the LogseqPage block tree (which already carries `marker` per
-// block); adds: recursive task collection, content hashing (5 hex chars
+// block); adds: recursive task collection, content hashing (6 hex chars
 // of SHA-256 over the task text, marker-state excluded), audience
 // filtering (#Agent / #Human tags, `task-access::` page default), and
 // @sha-annotated Markdown rendering.
@@ -20,9 +20,9 @@ function stripMarker(text, marker) {
   return marker ? text.replace(new RegExp(`^${marker}\\s+`, 'i'), '').trim() : text;
 }
 
-export async function sha5(text) {
+export async function sha6(text) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').slice(0, 5);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').slice(0, 6);
 }
 
 // Node: { marker, text, body[], rawFirst, children[], sha, audience }
@@ -45,7 +45,7 @@ async function toNode(block) {
   node.priority = prio ? prio[0].slice(2, 3).toUpperCase() : null;
   node.audience = audienceOf(`${node.text} ${node.body.join(' ')}`);
   node.digest = digestOf(node);
-  node.sha = await sha5(node.digest);
+  node.sha = await sha6(node.digest);
   return node;
 }
 
@@ -53,13 +53,24 @@ async function toNode(block) {
 // included, property lines excluded, indentation and repeated
 // whitespace irrelevant. Hashtags are content and stay in; leading
 // priority markers ([#A]…) are state and come out.
+//
+// The function is literally the composition identity: a node's digest
+// is its own content plus its children's digests, in order. And every
+// task node leads its digest with the literal `TODO ` token, whatever
+// its real marker — state-invariance is preserved (`TODO`…`LATER` all
+// lead identically) while a task and an otherwise-identical note can
+// never share an address (D17).
 export function digestOf(node) {
-  const parts = [];
-  (function walk(n) {
-    parts.push(n.text.replace(PRIORITY_LINE, ''), ...n.body);
-    n.children.forEach(walk);
-  })(node);
-  return parts.map(normalizeLine).filter(p => p && !PROPERTY_LINE.test(p)).join('\n');
+  const own = [];
+  const first = normalizeLine(node.text.replace(PRIORITY_LINE, ''));
+  if (first && !PROPERTY_LINE.test(first)) own.push(first);
+  for (const line of node.body) {
+    const l = normalizeLine(line);
+    if (l && !PROPERTY_LINE.test(l)) own.push(l);
+  }
+  const kids = node.children.map(digestOf).filter(d => d);
+  const body = [...own, ...kids].join('\n');
+  return node.marker ? `TODO ${body}` : body;
 }
 
 function bareMarker(text) {
