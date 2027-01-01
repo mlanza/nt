@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { collectTasks, filterTasks, findBySha, flattenTasks, pageAudience, parseMarkerArg, renderLine, renderTask, rewriteMarker, scopeUnits } from "./libs/page-tasks.js";
+import { collectTasks, filterTasks, findBySha, flattenTasks, MANNERS, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from "./libs/page-tasks.js";
 import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
@@ -848,7 +848,61 @@ function tasks(options) {
           return resolve([]); // silent success; exit 0 is the receipt
         }
 
-        fail(`unknown operation "${operation}"; expected ls, get, set, or unset.`);
+        if (operation === 'priority') {
+          if (!useFileBackend()) return fail(guidanceRequiresApi('tasks priority'));
+          if (args.length < 2) return fail('usage: nt tasks "Page" priority <A|B|C|-> @sha [@sha ...]');
+          const priority = parsePriorityArg(args[0]);
+          const nodes = [];
+          for (const shaArg of args.slice(1)) {
+            const node = findBySha(all, shaArg); // state op, audience bypassed
+            if (!nodes.includes(node)) nodes.push(node);
+          }
+          const noop = nodes.find(n => n.priority === priority);
+          if (noop) return fail(`@${noop.sha} already has${priority ? ` priority ${priority}` : ' no priority'}; nothing was written.`);
+          const { path: filePath } = await identify(given);
+          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
+          let text = await Deno.readTextFile(filePath);
+          for (const node of nodes) ({ text } = rewritePriority(text, node, priority));
+          await Deno.writeTextFile(filePath, text);
+          return resolve([]); // silent success; sha unchanged (priority is outside the digest)
+        }
+
+        if (operation === 'add' || operation === 'clear') {
+          if (!useFileBackend()) return fail(guidanceRequiresApi(`tasks ${operation}`));
+          const { path: filePath } = await identify(given);
+          if (!filePath || !(await exists(filePath))) return fail(`could not locate the file for "${given}".`);
+          const source = await Deno.readTextFile(filePath);
+          if (operation === 'add') {
+            // Grammar: add "summary" [@sha] [append|prepend|before|after]
+            // Default manner is prepend; a non-default manner requires @sha.
+            if (!args.length) return fail('usage: nt tasks "Page" add "summary" [@sha] [manner]');
+            const [summary, ...rest] = args;
+            const shaArgs = rest.filter(a => a.startsWith('@'));
+            const mannerArgs = rest.filter(a => !a.startsWith('@'));
+            if (shaArgs.length > 1) return fail('one @sha scope only.');
+            if (mannerArgs.length > 1) return fail('one manner only.');
+            if (rest.length !== shaArgs.length + mannerArgs.length) return fail('unexpected add argument (only @sha and manner may follow the summary).');
+            const manner = mannerArgs[0] ?? 'prepend';
+            if (!MANNERS.includes(manner)) return fail(`unknown manner "${manner}"; expected ${MANNERS.join(', ')}.`);
+            if (!shaArgs.length && manner !== 'prepend') return fail('manner needs a @sha (page-level add is the default prepend).');
+            const node = shaArgs.length ? findBySha(all, shaArgs[0]) : null; // placement bypasses audience, like set
+            const { text } = planAdd(source, node, manner, summary);
+            await Deno.writeTextFile(filePath, text);
+            return resolve([]); // silent success
+          }
+          // clear: every DONE/CANCELED ledger entry, subtrees and all.
+          // Ledger entries are top-level tasks; nested done/canceled
+          // lines are content of kept parents and stay (they ride out
+          // only when their parent entry is cleared). State, not
+          // audience, is the criterion.
+          const finished = roots.filter(t => t.marker === 'DONE' || t.marker === 'CANCELED');
+          if (!finished.length) return fail('nothing to clear (no DONE or CANCELED tasks).');
+          const { text } = planClear(source, finished);
+          await Deno.writeTextFile(filePath, text);
+          return resolve([]);
+        }
+
+        fail(`unknown operation "${operation}"; expected ls, get, set, unset, priority, add, or clear.`);
       } catch (ex) {
         fail(ex);
       }
@@ -1450,7 +1504,7 @@ program
 
 program
   .command('tasks')
-  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 5-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha... Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
+  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 5-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], clear. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default prepend, non-default needs @sha. clear drops DONE/CANCELED entries with their subtrees. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (tasks tagged #Human are hidden)')
   .option('--human', 'Present to a human (tasks tagged #Agent are hidden)')
@@ -1467,6 +1521,11 @@ program
   .example('Advance a task', 'nt tasks "Factory" set DONE @dfhed')
   .example('Advance several at once', 'nt tasks "Factory" set DOING @dfhed @a4746')
   .example('Drop the marker (plain bullet)', 'nt tasks "Factory" unset @dfhed')
+  .example('Add a task (top of page, the default)', 'nt tasks "Factory" add "Try the sprite runtime"')
+  .example('Add under a task', 'nt tasks "Factory" add "Sketch the loop" @a7a22 append')
+  .example('Add beside a task', 'nt tasks "Factory" add "Retire the old queue" @a7a22 after')
+  .example('Drop finished work', 'nt tasks "Factory" clear')
+  .example('Set priority (sha survives; - clears it)', 'nt tasks "Factory" priority B @a7a22 @ecc45')
   .action(pipeable(tasks));
 
 program

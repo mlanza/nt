@@ -1,5 +1,5 @@
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
-import { assertNoCollisions, collectTasks, filterTasks, findCollisions, flattenTasks, findBySha, pageAudience, parseMarkerArg, renderLine, renderTask, rewriteMarker, scopeUnits } from '../bin/nt.d/libs/page-tasks.js';
+import { assertNoCollisions, collectTasks, digestOf, filterTasks, findCollisions, flattenTasks, findBySha, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from '../bin/nt.d/libs/page-tasks.js';
 
 const sample = [
   'task-access:: agent',
@@ -29,13 +29,15 @@ Deno.test('collects tasks recursively; plain bullets are not tasks', async () =>
   ])) throw new Error(JSON.stringify(texts));
 });
 
-Deno.test('subtrees travel with their task (nested bullets and tasks)', async () => {
+Deno.test('subtrees travel with their task; every block annotates (D12)', async () => {
   const { tasks } = await ledger();
   const lines = renderTask(tasks[0]);
+  const note = tasks[0].children[0];
+  const nested = tasks[0].children[1];
   if (JSON.stringify(lines) !== JSON.stringify([
     `- TODO @${tasks[0].sha} Parent one`,
-    `  - note under parent`,
-    `  - TODO @${tasks[0].children[1].sha} Nested task`
+    `  - @${note.sha} note under parent`,
+    `  - TODO @${nested.sha} Nested task`
   ])) throw new Error(JSON.stringify(lines));
 });
 
@@ -43,9 +45,12 @@ Deno.test('sha is stable across marker changes and indent, sensitive to content'
   const a = await ledger('- TODO Same text\n');
   const b = await ledger('- DONE Same text\n');
   const c = await ledger('    - CANCELED Same text\n');
+  const p = await ledger('- TODO [#A] Same text\n');
+  const pc = await ledger('- DOING [#C] Same text\n');
   const d = await ledger('- TODO Same text! #Agent\n');
   const sha = async l => (await l).tasks[0].sha;
   if (await sha(a) !== await sha(b) || await sha(a) !== await sha(c)) throw new Error('marker/indent leaked into sha');
+  if (await sha(a) !== await sha(p) || await sha(a) !== await sha(pc)) throw new Error('priority leaked into sha');
   if (await sha(a) === await sha(d)) throw new Error('content change did not re-sha');
 });
 
@@ -119,6 +124,87 @@ Deno.test('scoped and flat listing units: level filter, sub-hierarchy, recursion
   const child = scopeUnits(parent)[0];
   if (renderLine(child) !== `- DOING @${child.sha} Child one`) throw new Error(renderLine(child));
   if (renderLine(child, { plain: true }) !== '- DOING Child one') throw new Error('plain line');
+});
+
+Deno.test('planAdd places by manner: page prepend, child, sibling, indent reuse', () => {
+  const base = '# Page\nprop:: x\n\n- TODO First\n\t- TODO Kid\n\n- TODO Second\n';
+  const parent = { rawFirst: 'TODO First' };
+  let r = planAdd(base, null, 'prepend', 'New top');
+  if (r.text !== '# Page\nprop:: x\n\n- TODO New top\n- TODO First\n\t- TODO Kid\n\n- TODO Second\n') throw new Error(r.text);
+  r = planAdd(base, parent, 'prepend', 'First kid');
+  if (!r.text.includes('- TODO First\n\t- TODO First kid\n\t- TODO Kid')) throw new Error(r.text);
+  r = planAdd(base, parent, 'append', 'Last kid');
+  if (!r.text.includes('\t- TODO Kid\n\t- TODO Last kid\n')) throw new Error(r.text);
+  r = planAdd(base, parent, 'after', 'Next door');
+  // sibling lands directly after the block's extent; the blank run that
+  // followed keeps separating the NEXT block, not the new sibling
+  if (!r.text.includes('\t- TODO Kid\n- TODO Next door\n\n- TODO Second')) throw new Error(r.text);
+  r = planAdd(base, parent, 'before', 'Prev door');
+  if (!r.text.includes('\n- TODO Prev door\n- TODO First')) throw new Error(r.text);
+  // no-children block: default tab child unit
+  r = planAdd(base, { rawFirst: 'TODO Second' }, 'append', 'Only kid');
+  if (!r.text.endsWith('\t- TODO Only kid\n')) throw new Error(r.text);
+  // refusals
+  try { planAdd(base, null, 'append', 'x'); throw new Error('expected page-manner refusal'); }
+  catch (error) { if (!/Page-level add/.test(error.message)) throw error; }
+  try { planAdd(base, parent, 'sideways', 'x'); throw new Error('expected manner refusal'); }
+  catch (error) { if (!/Unknown manner/.test(error.message)) throw error; }
+  try { planAdd(base, parent, 'append', '  '); throw new Error('expected empty refusal'); }
+  catch (error) { if (!/needs a task summary/.test(error.message)) throw error; }
+});
+
+Deno.test('planClear drops whole DONE/CANCELED blocks, blanks included', () => {
+  const base = [
+    '- TODO Keep me',
+    '- DONE Finished',
+    '  id:: dead-beef',
+    '	- TODO Its child rides out',
+    '',
+    '- CANCELED Dropped #Agent',
+    '- TODO Keep me too',
+  ].join('\n') + '\n';
+  const nodes = [{ rawFirst: 'DONE Finished' }, { rawFirst: 'CANCELED Dropped #Agent' }];
+  const { text, count } = planClear(base, nodes);
+  if (count !== 2) throw new Error(String(count));
+  if (text !== '- TODO Keep me\n- TODO Keep me too\n') throw new Error(JSON.stringify(text));
+  try { planClear('- TODO x\n', []); throw new Error('unreachable'); } catch { /* empty list is caller-checked */ }
+});
+
+Deno.test('priority: parsed onto nodes, excluded from nothing else, rewritten canonically', async () => {
+  const { tasks } = await ledger('- TODO [#A] P task\n- TODO No prio\n- [#B] Not even a task\n');
+  if (tasks[0].priority !== 'A') throw new Error(JSON.stringify(tasks.map(t => t.priority)));
+  if (tasks[1].priority !== null) throw new Error('false priority read');
+  const base = '- TODO [#B] Develop thing\n- DOING Fresh\n';
+  let r = rewritePriority(base, { marker: 'TODO', rawFirst: 'TODO [#B] Develop thing' }, 'A');
+  if (r.newLine !== '- TODO [#A] Develop thing') throw new Error(r.newLine);
+  r = rewritePriority(base, { marker: 'TODO', rawFirst: 'TODO [#B] Develop thing' }, null);
+  if (r.newLine !== '- TODO Develop thing') throw new Error(r.newLine);
+  r = rewritePriority(base, { marker: 'DOING', rawFirst: 'DOING Fresh' }, 'C');
+  if (r.newLine !== '- DOING [#C] Fresh') throw new Error(r.newLine);
+  // sha untouched by priority state
+  const a = await ledger('- TODO [#A] Same\n');
+  const none = await ledger('- TODO Same\n');
+  if (a.tasks[0].sha !== none.tasks[0].sha) throw new Error('priority leaked sha');
+});
+
+Deno.test('parsePriorityArg: A|B|C or -, strict otherwise', () => {
+  if (parsePriorityArg('b') !== 'B' || parsePriorityArg('-') !== null) throw new Error('accepted');
+  for (const bad of ['D', '#A', '', 'AB']) {
+    try { parsePriorityArg(bad); throw new Error('expected throw'); }
+    catch (error) { if (!/Unknown priority/.test(error.message)) throw error; }
+  }
+});
+
+Deno.test('digest is compositional: parent = own content + children digests, stripped bits aside', async () => {
+  const { tasks } = await ledger('- TODO Parent line\n  - note body\n  - DOING [#A] Kid\n    - TODO Grandkid\n  - Second kid\n  id:: skip-me\n');
+  const p = tasks[0];
+  if (p.body.length) throw new Error('expected no direct body lines');
+  const own = [p.text].filter(Boolean).join('\n');
+  const kids = p.children.map(c => digestOf(c)).filter(Boolean);
+  if (digestOf(p) !== [own, ...kids].join('\n')) throw new Error(JSON.stringify(digestOf(p)));
+  // the identity must survive the un-sha'd bits: kid's DOING [#A] is invisible inside the parent sum
+  const swapped = await ledger('- TODO Parent line\n  - note body\n  - DONE [#C] Kid\n    - TODO Grandkid\n  - Second kid\n  id:: skip-me\n');
+  if (swapped.tasks[0].sha !== p.sha) throw new Error('state bled through the composition');
 });
 
 Deno.test('duplicate tasks render fine; only different-content-same-sha collides', async () => {

@@ -10,6 +10,7 @@ export const MARKERS = Object.freeze(["TODO", "DOING", "DONE", "WAITING", "CANCE
 const MARKER_RE = new RegExp(`^(${MARKERS.join('|')})\\s+`, 'i');
 const BARE_MARKER_RE = new RegExp(`^(${MARKERS.join('|')})$`, 'i');
 const PROPERTY_LINE = /^[^\s:]+::/; // hanging id::, collapsed::, public:: ...
+const PRIORITY_LINE = /^\[#[^\]]\]\s*/; // [#A]/[#B]/[#C]: priority is state, like the marker
 
 function normalizeLine(line) {
   return line.trim().replace(/\s+/g, ' ');
@@ -40,6 +41,8 @@ async function toNode(block) {
   const body = lines.filter(l => !PROPERTY_LINE.test(l));
   const children = await Promise.all((block.children || []).map(toNode));
   const node = { marker, text: text.trim(), rawFirst, body, children };
+  const prio = node.text.match(/^\[#[^\]]\]\s*/);
+  node.priority = prio ? prio[0].slice(2, 3).toUpperCase() : null;
   node.audience = audienceOf(`${node.text} ${node.body.join(' ')}`);
   node.digest = digestOf(node);
   node.sha = await sha5(node.digest);
@@ -48,11 +51,12 @@ async function toNode(block) {
 
 // Task text, marker state excluded (own and descendants'), descendants
 // included, property lines excluded, indentation and repeated
-// whitespace irrelevant. Hashtags are content and stay in.
+// whitespace irrelevant. Hashtags are content and stay in; leading
+// priority markers ([#A]…) are state and come out.
 export function digestOf(node) {
   const parts = [];
   (function walk(n) {
-    parts.push(n.text, ...n.body);
+    parts.push(n.text.replace(PRIORITY_LINE, ''), ...n.body);
     n.children.forEach(walk);
   })(node);
   return parts.map(normalizeLine).filter(p => p && !PROPERTY_LINE.test(p)).join('\n');
@@ -130,24 +134,32 @@ export async function collectTasks(blocks) {
 function renderNode(node, indent, { plain }) {
   const pad = ' '.repeat(indent);
   const lines = [];
-  if (node.marker) {
-    const head = `${pad}- ${node.marker}${plain ? '' : ` @${node.sha}`} ${node.text}`.replace(/\s+$/, '');
-    lines.push(head);
-  } else {
-    if (node.text) lines.push(`${pad}- ${node.text}`);
-  }
+  if (node.marker || node.text) lines.push(stateLine(node, plain, `${pad}- `));
   lines.push(...node.body.map(l => `${pad}  ${normalizeLine(l)}`));
   for (const child of node.children) lines.push(...renderNode(child, indent + 2, { plain }));
   return lines;
+}
+
+// @sha placement (specs/tasks.md "structure vs content"): the handle
+// follows all state tokens (bullet, marker, priority) and precedes
+// content; hashtags are content, so they stay in the tail. Every block
+// is block-addressable and annotated, not just tasks.
+export function stateLine(node, plain, prefix = '') {
+  let s = prefix;
+  if (node.marker) s += `${node.marker} `;
+  if (node.priority) s += `[#${node.priority}] `;
+  if (!plain) s += `@${node.sha} `;
+  s += node.text.replace(PRIORITY_LINE, '');
+  return s.replace(/\s+$/, '');
 }
 
 export function renderTask(node, options = {}) {
   return renderNode(node, 0, options);
 }
 
-// One-line rendering (flat listings): the task alone, no subtree.
+// One-line rendering (flat listings): the block alone, no subtree.
 export function renderLine(node, { plain } = {}) {
-  return `- ${node.marker}${plain ? '' : ` @${node.sha}`} ${node.text}`.replace(/\s+$/, '');
+  return stateLine(node, plain, '- ');
 }
 
 // Listing units one level under a scope: task children; non-task
@@ -186,6 +198,16 @@ function parseMarkerArg(value) {
 }
 export { parseMarkerArg };
 
+// Priority values: Logseq's A/B/C, or "-" for none.
+export function parsePriorityArg(value) {
+  if (value === '-') return null;
+  const upper = String(value || '').trim().toUpperCase();
+  if (!['A', 'B', 'C'].includes(upper)) {
+    throw new Error(`Unknown priority "${value}". Expected A, B, C, or "-" (no priority).`);
+  }
+  return upper;
+}
+
 // Resolve one task by @sha over all (incl. nested) nodes.
 export function findBySha(all, shaArg) {
   const want = String(shaArg || '').replace(/^@/, '').toLowerCase();
@@ -200,12 +222,17 @@ export function findBySha(all, shaArg) {
 
 // --- file-level marker rewrite for `set` ---------------------------------
 
-// Rewrite the marker of the task line whose text matches node.rawFirst.
-// Matching uses trimmed bullet lines; several matching lines that share
-// the same digest are the collision case (caught earlier by findBySha).
-export function rewriteMarker(fileText, node, newMarker) {
-  const lines = fileText.split('\n');
-  const target = node.rawFirst.trim();
+const MANNERS = Object.freeze(['append', 'prepend', 'before', 'after']);
+export { MANNERS };
+
+function indentOf(line) {
+  return line.match(/^[\t ]*/)[0];
+}
+
+// Locate a block's bullet line by its parsed first line (trimmed, bullet
+// stripped). Same uniqueness contract as rewriteMarker.
+function locateBlock(lines, rawFirst) {
+  const target = String(rawFirst || '').trim();
   const indices = [];
   lines.forEach((line, i) => {
     const bullet = line.trim().replace(/^[-*+]\s+/, '');
@@ -213,7 +240,112 @@ export function rewriteMarker(fileText, node, newMarker) {
   });
   if (!indices.length) throw new Error(`Task line not found in source file (page changed since listing?).`);
   if (indices.length > 1) throw new Error(`Ambiguous task line: ${indices.length} lines match in source; not rewriting.`);
-  const i = indices[0];
+  return indices[0];
+}
+
+// Last line (inclusive) of the block's extent: deeper-indented lines
+// (children, hanging content, blank runs that lead to them).
+function blockExtent(lines, start) {
+  const base = indentOf(lines[start]).length;
+  let end = start;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) {
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j++;
+      if (j < lines.length && indentOf(lines[j]).length > base) { end = i; continue; }
+      break;
+    }
+    if (indentOf(line).length > base) { end = i; continue; }
+    break;
+  }
+  return end;
+}
+
+// Plan an `add` insertion; returns { text, line } without touching the
+// file. node == null means page scope (the page is the parent).
+export function planAdd(fileText, node, manner, taskText) {
+  const summary = String(taskText || '').replace(/\s+/g, ' ').trim();
+  if (!summary) throw new Error('add needs a task summary.');
+  if (!MANNERS.includes(manner)) throw new Error(`Unknown manner "${manner}". Expected ${MANNERS.join(', ')}.`);
+  const lines = fileText.split('\n');
+  let at, indent;
+  if (!node) {
+    if (manner !== 'prepend') throw new Error('Page-level add only supports the default manner (prepend); name a @sha for other placements.');
+    at = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l.trim()) continue;
+      const bare = l.trim();
+      if (i === 0 && bare.startsWith('# ')) continue; // page header
+      if (/^[^\s:]+::/.test(bare) && !bare.startsWith('-')) continue; // properties
+      if (indentOf(l) === '' && (/^[-*+]\s/.test(bare) || /^#{2,6}\s/.test(bare))) { at = i; break; }
+    }
+    indent = '';
+  } else {
+    const i = locateBlock(lines, node.rawFirst);
+    const e = blockExtent(lines, i);
+    const own = indentOf(lines[i]);
+    if (manner === 'before') { at = i; indent = own; }
+    else if (manner === 'after') { at = e + 1; indent = own; }
+    else {
+      indent = own + '\t'; // child unit: reuse an existing child's indent when present
+      for (let c = i + 1; c <= e; c++) {
+        if (lines[c].trim()) { indent = indentOf(lines[c]); break; }
+      }
+      at = manner === 'prepend' ? i + 1 : e + 1;
+    }
+  }
+  lines.splice(at, 0, `${indent}- TODO ${summary}`);
+  return { text: lines.join('\n'), line: at + 1 };
+}
+
+// Plan a `clear`: drop every given root task's whole block (incl.
+// trailing blank run). All targets validated before any removal;
+// overlapping/absent ranges refuse. Returns { text, count }.
+export function planClear(fileText, nodes) {
+  const lines = fileText.split('\n');
+  const ranges = nodes.map(n => {
+    const start = locateBlock(lines, n.rawFirst);
+    let end = blockExtent(lines, start);
+    while (end + 1 < lines.length && !lines[end + 1].trim()) end++; // consume trailing blanks
+    return { start, end };
+  });
+  ranges.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].start <= ranges[i - 1].end) throw new Error('Overlapping task blocks; refusing to clear.');
+  }
+  for (let r = ranges.length - 1; r >= 0; r--) lines.splice(ranges[r].start, ranges[r].end - ranges[r].start + 1);
+  return { text: lines.join('\n'), count: ranges.length };
+}
+
+// Rewrite the marker of the task line whose text matches node.rawFirst.
+// Matching uses trimmed bullet lines; several matching lines that share
+// the same digest are the collision case (caught earlier by findBySha).
+// Set or clear the priority token of a task line. The line is rebuilt
+// canonically (marker then [#X] then text); a preexisting weird order
+// like "[#A] TODO x" is normalized. Priority lives outside the digest,
+// so the sha is untouched by this edit.
+export function rewritePriority(fileText, node, priority) {
+  const lines = fileText.split('\n');
+  const i = locateBlock(lines, node.rawFirst);
+  const line = lines[i];
+  const bullet = line.match(/^(\s*[-*+]\s+)(.*)$/);
+  if (!bullet) throw new Error(`Matched line is not a bullet: ${line}`);
+  let rest = bullet[2]
+    .replace(MARKER_RE, '')
+    .replace(BARE_MARKER_RE, '')
+    .replace(PRIORITY_LINE, '')
+    .trim();
+  const markerPart = node.marker ? `${node.marker} ` : '';
+  const prioPart = priority ? `[#${priority}] ` : '';
+  lines[i] = `${bullet[1]}${markerPart}${prioPart}${rest}`.replace(/\s+$/, '');
+  return { text: lines.join('\n'), line: i + 1, old: line, newLine: lines[i] };
+}
+
+export function rewriteMarker(fileText, node, newMarker) {
+  const lines = fileText.split('\n');
+  const i = locateBlock(lines, node.rawFirst);
   const line = lines[i];
   const bullet = line.match(/^(\s*[-*+]\s+)(.*)$/);
   if (!bullet) throw new Error(`Matched line is not a bullet: ${line}`);

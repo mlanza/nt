@@ -39,7 +39,7 @@ Commands:
 
   pages                                   - List pages (--touch: newest modified first)
   page, p         [name|datestamp]        - Get content for a term 📨
-  tasks           [name] [op] [args...]   - Present a page's tasks as a ledger (@sha get/set) 📨
+  tasks           [name] [op] [args...]   - Present a page's tasks as a ledger (@sha ls/get/set/unset/priority/add/clear) 📨
   post            [name] [content]        - Sends content to page or, if omitted, to today's journal entry 📥
   write           <name>                  - Write page from stdin
   wipe            [name]                  - Wipe content, but not properties, from a page

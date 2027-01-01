@@ -1,328 +1,348 @@
-# `nt tasks` Product Document
+# Block Addresses: `nt blocks` / `nt tasks` Product Document
 
-Deliverable: a new subcommand, `nt tasks`, that presents only the tasks on a
-page — filtered by audience, addressable by stable short hashes.
+Deliverables: the block-address layer shared by two page views — `nt
+blocks` (the general view: every content block, designed, pending build)
+and `nt tasks` (the ledger view: tasks and their state verbs, built).
+Same page, same addresses, two projections.
 
-Doc convention (per [[Keeping Product Documents]]): **Current reality** is how
-things are today; **Specification** is the agreed design; **Decisions** record
-why; **Exploration** holds what is not yet firm; the **TODO** list is the
-working queue and gets checked off as steps land.
+Doc convention (per [[Keeping Product Documents]]): **Doctrine** and
+**Address Layer** are the agreed model; **Current reality** is code as it
+runs; **`nt tasks`** / **`nt blocks`** are the command surfaces;
+**Decisions** record why; **Exploration** is not yet firm; the **TODO**
+queue gets checked off as steps land.
 
-## Mission
+## Guiding Doctrine
 
-`nt recipe` extracts flat TODOs from a *template* page — a copy-me blueprint.
-`nt tasks` is different: it reads any page as a *live task ledger*. It collects
-every Logseq task block (all marker states), renders them almost verbatim as
-Markdown, tags each with a 5-character content hash (`@dfhed`), and lets you
-act on that hash to inspect or change one task without hunting for it:
+The goal of these abstractions is to make the **entire reading and
+writing of pieces of a page deterministic and targetable**. The `@sha` is
+an address. The commands form an orchestration layer — a mediator that
+deterministically identifies *which line or span of text* (which may
+span several lines) a caller means, so every verb (`ls`, `get`, `add`,
+`set`, and eventually `replace`) lands on exactly that spot and nothing
+else.
 
+The unit of isolation is **the block**. Every page is a forest of
+blocks; some blocks happen to be tasks. Edits never operate on "the
+thing plus its children" as an undifferentiated lump — every block, task
+or not, is individually addressable. This is why child bullets carry
+their own shas in both views (D12), and why `nt blocks` is `nt tasks`
+widened to every atom rather than a second idea: the page-level
+abstraction comes first, and `tasks` is its state-filtered projection.
+
+## Address Layer (shared by both commands)
+
+### Structure vs Content (the split every rule follows)
+
+- **Structure / state** — the bullet marker (`-`), the task marker
+  (`TODO`, `DOING`, `DONE`, `WAITING`, `CANCELED`, `NOW`, `LATER`), the
+  priority token (`[#A]`/`[#B]`/`[#C]`), and hanging property lines
+  (`id::`, `collapsed::`…). None of it is sha content: changing state
+  never moves an address.
+- **Content** — everything else. Two inclusions people find surprising,
+  both deliberate:
+  - **Hashtags are content.** `#Donut`, `#Agent` ride inside the digest;
+    retagging re-shas. (Tags are meaning, not bookkeeping.)
+  - **The heading sigil is content.** A heading hashes as
+    `"## What must be present"` — sigil and all — because `##` is not a
+    bullet-style structural token in this model; it is what the heading
+    *says*. Consequence for rendering: since structural tokens lead a
+    line and the address follows them, and a heading has no structural
+    lead, its address **precedes** the `##`: `@3f2a1 ## What must be
+    present` (D13).
+- **Never hashed, never addressed** — the page title line (`# Factory`)
+  and the properties preamble. This layer mediates block *contents*, not
+  page metadata (properties have their own commands: `nt props`, `prop`).
+
+### Digest and sha
+
+- `digest` of a block = its own content line(s), marker and priority
+  stripped, plus **all descendant blocks likewise**, property lines
+  dropped, each line whitespace-normalized, joined by `\n`, indent-free.
+  Hashtags included (see above).
+- **The composition identity** (the rule, stated as the recursion it
+  is): *a parent's digest is its own content plus the sum of its
+  children's digests, in document order — minus the bits we don't sha
+  on* (markers, priorities, property lines). The parent is not hashed
+  from raw source text; it is the aggregate of its children's already
+  stripped content, each descendant contributing exactly once. This is
+  what makes subtree coverage uniform from tasks to headings, and it is
+  unit-asserted (`digest is compositional`) so the blocks build cannot
+  drift.
+- `sha` = first **5 hex chars of SHA-256(digest)**. Identity by content:
+  two blocks with one digest share one address (fine — see collisions);
+  state edits (`set`, `unset`, `priority`) never move an address, so a
+  handle stays valid across the state churn it caused.
+- **Cascade consequence**: because digests include descendants, editing
+  a child re-shas every ancestor up the tree. Accepted tradeoff for the
+  tasks ledger (the parent presentation is the unit its handle names);
+  inherited unchanged by blocks (D12: *every* block gets its own handle
+  at its own level, so the cascade never orphan-loses an edit target —
+  the child itself is addressable too).
+
+### Collisions (two cases, identical in both commands)
+
+- *True hash collision* — different digests, one sha: **the whole
+  rendering throws** (`nt …: hash collision — different tasks share one
+  sha:` + texts, exit 1). Checked after collection, before any output
+  (`assertNoCollisions`, called by the collector). A page in this state
+  is unaddressable by design: with 20 bits the trigger is pathological,
+  and when it fires the caller must know, not guess.
+- *Same address, same content* — twins (identical task text in two
+  places; `[#A] X` and `X`; a task and its unmarked twin): **fine**, all
+  render. `get`/`set`/`add-targeting` on the shared sha error loudly and
+  list the candidates; nothing silently takes the first.
+
+### Placement / render
+
+The `@sha` renders **after every structural token and before the first
+content word** — the handle belongs to the boundary zone between state
+and content:
+
+```console
+- TODO [#B] @99d8e Develop [[Factory]] for the [[Atomic Way]]   task: marker, priority, then address
+- @a3086 Workflows or general flexibility                        plain bullet: address after the bullet
+- [#A] @f1e2d Continually mind and build… #Reminder #AI          priority without marker still leads content
+@3f2a1 ## What must be present                                   heading: ## is content; address precedes it
 ```
-nt tasks "Factory"                    # list, human audience by default
-nt tasks "Factory" --agent            # list, agent audience
-nt tasks "Factory" ls TODO DOING      # filter the listed level by state
-nt tasks "Factory" --flat             # every task, any depth, one line each
-nt tasks "Factory" ls @dfhed TODO     # list TODOs inside a sub-hierarchy
-nt tasks "Factory" get @dfhed         # one task with its subtasks
-nt tasks "Factory" set DOING @dfhed   # rewrite the marker in the source
-nt tasks "Factory" set DONE @ab12 @cd34  # batch: all-or-nothing
-nt tasks "Factory" unset @dfhed       # remove the marker (plain bullet)
+
+This ordering is what makes a future `replace` mechanical: the address
+pins the block, everything after it *is* the content span, and the
+structural tokens are rewritten verbatim around the new content.
+`--plain` omits all addresses (verbatim render, Q1-guarded so
+`- TODO TODO …` never appears).
+
+### Visibility and the clipping principle
+
+- Audiences: **agent** or **human**. Per-page default:
+  `blocks-access:: agent` (content view) and `task-access:: agent`
+  (ledger view) — independent properties, each defaulting to **human**.
+  Per-block override: `#Agent` / `#Human` hashtags on that block's own
+  content (descendants count); both tags → visible to both; no tags →
+  visible to both. `--agent` / `--human` select the presenting
+  audience; `--all` disables filtering. Mutating/state ops
+  (`set/unset/priority/add-targeting`) bypass audience — you must be
+  able to act on work the other side queued; `get` honors it.
+- **The clipping principle**: listings always show the **full
+  hierarchy**; clipping happens *only* where a filter is at play, and a
+  filter bites on **listed entries**, never mid-subtree. Consequence: a
+  filtered-out entry takes its whole subtree with it (visibility
+  inheritance) — an unfiltered child inside a filtered parent cannot be
+  shown without breaking the tree. **`--flat` is the escape hatch**: it
+  dissolves the hierarchy *before* filtering, so every block is judged
+  on its own tags and inheritance problems cannot arise. Consistently
+  the rule for *both* commands (D14).
+- Operation order (both commands): **scope → flatten → filter** (D9).
+  `ls @sha` first selects the sub-hierarchy (the scope root anchors the
+  listing and is never itself an entry — that is `get`'s job); `--flat`
+  then expands the listed level to everything in scope; marker/state
+  filters then apply to that level.
+
+### Atomic write contract (every mutating verb)
+
+- Success: **silent**, exit 0 — the exit code is the receipt.
+- Any problem: exit 1, stated on **stdout**, prefixed `nt <cmd>:` —
+  agents read stdout.
+- **All-or-nothing**: all sha addressing, state validation, and in-tree
+  rewrite planning happen in memory; the file is written once, or not at
+  all.
+- **No-op refusal**: a write that would change nothing (`set M` on a
+  task already at `M`, `priority A` on an `[#A]` block, `clear` with
+  nothing finished) rejects with exit 1. A caller that believes it
+  advanced state learns immediately whether it did.
+- v1 mutations are **file-backend only** (D5): locate the block's first
+  line by matching its parsed `rawFirst` against bullet lines (unique or
+  refuse), splice lines, write. `NT_BACKEND=api` refuses with guidance.
+
+## Current reality (code as it runs)
+
+Verified at HEAD `6b2fb4d` + this branch's commits; file backend
+(`~/.config/nt/config.toml`). 17 unit tests in `specs/page-tasks.tests.js`;
+full suite 75/75.
+
+- `bin/nt` dispatches `nt <sub>` to `bin/nt.d/<sub>.*` else `note.js <sub>`;
+  `tasks` lives in `note.js` (D1). note.js's argv rewrite maps
+  `--agent/--human → --less/--only` for legacy commands; it is
+  command-aware and skips `tasks` (and will skip `blocks`) (D3).
+- `libs/logseq-page.js` provides the block tree (`parse`) with per-block
+  `marker`; quirk **Q1**: `createBlock`'s destructure miss leaves the
+  marker word *inside* `content` (the address layer defends: strip on
+  digest, canonical rebuild on write); quirk **Q2**: hanging `id::` /
+  `collapsed::` lines ride in block content (excluded from digests and
+  render).
+- `libs/page-tasks.js` is already the block-address core, not a task
+  module: `toNode` computes marker, priority, audience, digest, and sha
+  for **every** node, tasks and plain alike; `collectTasks` walks the
+  tree and indexes all nodes. Building `blocks` means adding a
+  collect-all-roots path and the reduced verb table — not new machinery.
+  (Rename to `libs/page-blocks.js` when `blocks` lands.)
+- Ops built (`tasks`): `ls [@scope] [MARKER...]`, `get @sha`, `set`,
+  `unset`, `priority`, `add` (with `MANNERS`), `clear`; flags `--flat`,
+  `--plain`, `--agent/--human/--all`, `-f json`.
+
+## `nt tasks` — the ledger view (built)
+
+Lists **entries = task blocks not nested under another task**, each
+rendered with its full subtree; every block in view carries its own
+address. Nothing but tasks prints: no title, preamble, headings, or
+free-floating bullets (a top-level plain bullet is not an entry; a task
+*under* a plain bullet is).
+
+```console
+nt tasks "Factory"                          # list (page-default audience)
+nt tasks "Factory" --agent                  # agent audience
+nt tasks "Factory" --all ls TODO DOING      # no audience filter; open entries only (level-scoped)
+nt tasks "Factory" --flat                   # every block in task subtrees, one line each…
+nt tasks "Factory" ls TODO --flat           # …then filtered at every depth
+nt tasks "Factory" ls @a7a22                # one level inside a task's sub-hierarchy
+nt tasks "Factory" get @dfhed               # one task + subtree (audience-honoring)
+nt tasks "Factory" set DONE @dfhed          # state verbs, batch, marker-first
+nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing
+nt tasks "Factory" unset @dfhed             # marker → plain bullet
+nt tasks "Factory" priority B @dfhed        # [#B]; "-" clears; sha survives the edit
+nt tasks "Factory" add "New work" @dfhed append     # child (also: prepend|before|after; default prepend)
+nt tasks "Factory" add "Top thing"          # page-level default prepend
+nt tasks "Factory" clear                    # drop DONE/CANCELED entries + subtrees
 ```
 
-Nothing but tasks is printed. No page header, no properties, no prose bullets,
-no headings.
+Task-specific notes atop the shared layer:
 
-## Current reality (code we already have)
+- `add` creates `- TODO …` (ledger entries arrive open). Manner requires
+  `@sha` except the default prepend (page as parent).
+- `clear` is entry-scoped (nested finished lines are content of kept
+  parents and stay) and state-scoped (ignores audience).
+- The ledger hides page structure: headings/sections are not printed.
+  When a task's *location* matters, that is the `blocks` view's job.
 
-**Status: implemented.** `libs/page-tasks.js` + the `tasks` command in
-`note.js`; `specs/page-tasks.tests.js` covers the pure layers (11 tests);
-full suite 71/71 (`deno test --allow-net --allow-read --allow-env
---allow-write --allow-run specs/*.tests.js`). `set` round-trips on
-Factory leave zero file drift. Everything below "we already have"
-predates the command and remains the substrate it reuses.
+## `nt blocks` — the general view (designed, pending build)
 
+The same layer over **every content block**. The page as a forest:
+title/preamble excluded; headings, bullets, tasks alike — each one
+listed, hashed, addressed, and `add`-targetable at block granularity.
 
-All facts below verified on this repo at HEAD `6b2fb4d` (file backend,
-`backend = 'file'` in `~/.config/nt/config.toml`).
+Surface (verb table deliberately small; unsupported forms simply aren't
+there — the standard `unknown operation` error, no bespoke refusals):
 
-- **Dispatcher** (`bin/nt`): resolves `nt <sub>` to `bin/nt.d/<sub>.ps1|.js|.sh`
-  if present, else falls back to `note.js <sub> ...rest`. Subcommands like
-  `page` and `recipe` are `Command`s defined inside `note.js`.
-- **`note.js` main** (note.js:1753-1758) globally rewrites argv:
-  `--agent → --less`, `--human → --only` before parsing. This is a
-  *filter-table* alias for `page`, not an audience concept. It collides with
-  the `--agent` we need for `tasks` (see Decision D3).
-- **Structure layer** (`libs/logseq-page.js`):
-  - `LogseqPage.parse(text)` → block tree. Each block: `{ content, children,
-    properties }`, plus `marker` when the line starts with one of the seven
-    Logseq markers, `collapsed`, and `preBlock`/`preambleLines` for the
-    page-property block.
-  - Marker states (from `extractMarker`, logseq-page.js:175-176):
-    **TODO, DOING, DONE, WAITING, CANCELED, NOW, LATER** (case-insensitive
-    match, upper-cased on output). These are the complete set — priority
-    markers like `[#A]` are *not* markers; they stay inline in content.
-  - **Quirk Q1:** `createBlock` destructures `{ marker, cleanContent }` but
-    `extractMarker` returns `{ marker, content }`, so the destructure misses
-    and `block.content` **retains the leading marker word** (e.g. content is
-    `"TODO Find the answer…"` with `marker: "TODO"`). Confirmed via
-    `nt page Factory --json`. Rendering must strip the leading marker before
-    re-emitting `- TODO @sha …`, or we double it.
-  - **Quirk Q2:** hanging property lines (`id:: …`, `collapsed:: true`) are
-    appended into the owning block's `content` as extra lines
-    (addPropertyToCurrentBlock, logseq-page.js). So content is multi-line and
-    property-bearing; hashing must exclude those lines.
-  - `LogseqPage.selects(options, config)` + `stringify/selectBlocks` implement
-    the `--less`/`--only` regex filtering against the config filter tables
-    (`[agent]`/`[public]`, e.g. `tasks = "^(TODO|DOING|DONE|LATER|NOW|CANCELED|WAITING)"`).
-  - `Stringifier` renders the tree back to Logseq-flavored Markdown
-    (2-space indent, `- ` bullets, properties as hanging lines).
-- **Content fetch** (`tskGetPage`, note.js:687): the one funnel. File backend:
-  `exists(path)` → `LogseqPage.parse(readTextFile)` → stringify/select.
-  API backend: `logseq.Editor.getPageBlocksTree` (same block shape).
-  `tskNamed`/`identify` resolve aliases and journal datestamps.
-- **`recipe`** (note.js:765, `libs/page-recipe.js`): operates on `tskGetPage(x,
-  {format:'md'})` *string* output with its own line-scanner — it predates the
-  structured tree. `nt tasks` should use the tree (richer: markers are already
-  parsed per block) rather than copy recipe's scanner. Reuse rule honored:
-  parse/select/render layers all already exist; `tasks` only adds
-  collect-by-marker, hashing, and audience filtering.
-- **Page properties** are available on the preamble block
-  (`preambleLines` / `properties`), so reading `task-access::` is free once the
-  tree is parsed. No page in Notes currently sets `task-access::`; the default
-  is human. No tag-precedence code exists yet either.
-- **No `tasks` command exists** in any form today (`grep -rn "nt tasks"` clean).
-  There is no `set`-style marker mutation anywhere in the file backend;
-  `page`/`post`/`wipe` write via API only.
-
-## Specification
-
-### Invocation
-
-```
-nt tasks [term] [ls [marker...]] [get @sha] [set @sha <marker>] [flags]
+```console
+nt blocks "Factory"                         # top-level blocks, full subtrees, default audience
+nt blocks "Factory" --agent                 # blocks-access:: + #Agent/#Human rules
+nt blocks "Factory" ls @3f2a1               # one level inside a heading's section (any block scopes)
+nt blocks "Factory" ls @a7a22 --flat        # every block under a task, one line each
+nt blocks "Factory" get @a3086              # any block, task or not, with its subtree
+nt blocks "Factory" add "Detail" @a3086 after    # sibling of a plain child block
+nt blocks "Factory" add "Item" @3f2a1 append     # bullet under a heading (section edit!)
+nt blocks Factory clear                     # not supported: clear is ledger semantics
 ```
 
-- `term` is the primary operand and is pipeable (📨) like the rest of nt.
-- `--agent` — present to an agent (audience filter). `--human` — present to a
-  human. `--all` — no audience filtering at all. Flags are mutually
-  exclusive; `--agent` wins if combined with `--human` (agent callers always
-  pass `--agent`; a caller who also wants human-visible content uses `--all`).
-- `--plain` — render tasks verbatim with no `@sha` annotations.
-- **Exit/output contract**: success exits 0; `set` is **silent** on success
-  (the exit code is the receipt). Any problem exits 1 and states the issue
-  on **stdout**, prefixed `nt tasks:` — agent callers reliably see it.
-- **No-op refusal**: `set M @sha ...` where a task already carries `M` is an
-  error (1), not a silent success — a caller expecting a state change
-  learns it did not happen; in a batch it aborts the whole call before any
-  write. Note: after `unset @sha` the task leaves the ledger (a non-task
-  has no sha), so restoring it by sha is impossible until it carries a
-  marker again.
-- Subforms (positional, after the term):
-  - *(none)* — full listing of visible tasks.
-  - `ls [@scope] [MARKER...]` — listing restricted to the given marker
-    states (e.g. `ls TODO DOING`); bare `ls` = all states. The filter
-    applies to the **listed level only** — a `TODO` listing still renders
-    a parent's `DOING` subtask inside its subtree; it never lists or hides
-    subtasks by their own state. An `@scope` sha selects a sub-hierarchy:
-    entries are the tasks *inside* it (the scope root anchors the listing
-    and is never itself an entry — that is what `get @sha` is). With
-    `--flat` the listed level becomes *every* task in scope, one line per
-    task, no subtrees, no duplicates. `--flat` is applied **after**
-    scoping (D9).
-  - `get @sha` — print exactly one task (with its subtree); exit non-zero if
-    the sha is absent from the page. Audience filtering still applies.
-  - `set MARKER @sha [@sha ...]` — set the marker of one or more tasks.
-    Marker leads, then one or more shas; `MARKER` is one of the seven
-    states — no sentinel values. Application is **all-or-nothing**:
-    any unknown/ambiguous sha, or any task already at the target marker,
-    rejects the whole call (exit 1) and writes nothing.
-  - `unset @sha [@sha ...]` — remove the marker, turning the task line
-    back into a plain bullet. Same batch/all-or-nothing contract as
-    `set`; same silent success.
+Rules specific to the general view:
 
-### Layer 1 — Collect (structured, recursive)
-
-1. `tskNamed(term)` → `tskGetPage(name, {})` to obtain the **block tree**
-   (not the md string; pass no `--less/--only`, do not invent a second filter
-   path).
-2. Walk the tree recursively. A block is a **task** iff it has a `marker`.
-   - A task's payload = its own content + *all* descendant blocks verbatim
-     (subtasks, plain bullets, hanging lines alike). Descendants travel with
-     their parent task; a task nested under a non-task bullet/heading is
-     still collected (the heading is not printed — see Rendering).
-   - Non-task top-level bullets are dropped entirely.
-
-### Layer 2 — Visibility (audience)
-
-- Task tags: `#Agent` and/or `#Human` in the task's own text (descendants
-  included). Both tags → both audiences.
-- Page default: `task-access:: agent` sets the **presentation audience**
-  used when neither `--agent` nor `--human` is passed; **human** otherwise
-  (property absent or any other value).
-- Precedence: tag overrides audience; no tag → visible to both audiences.
-- `--all` bypasses this layer completely. `get` honors audience; `set`
-  deliberately does not — you must be able to advance work the other
-  side queued.
-
-### Layer 3 — Hash
-
-- `sha = first 5 hex chars of SHA-256(digest_text)`, where `digest_text` is:
-  every content line of the task subtree — own first line (leading marker
-  stripped, Q1), hanging non-property lines, and all descendant lines
-  likewise (descendant markers stripped too) — **hashtags kept** (they are
-  content), hanging property lines (`id::`/`collapsed::` style, Q2)
-  excluded, each line whitespace-normalized, joined by `\n`, **no indent**
-  (nesting depth must not change the hash).
-- The marker is deliberately excluded: `set @sha DOING` must not invalidate
-  `@sha`. Subtask text *is* included: editing a subtask re-sha's the parent.
-  Accepted tradeoff (the parent presentation is the unit the hash names).
-- Collisions, two cases:
-  - *True hash collision* — different digests producing one sha: **the
-    whole rendering throws** (`nt tasks: hash collision — different tasks
-    share one sha:` + the offending texts, exit 1). Checked over every
-    collected node after collection, before any output. A page in this
-    state is unaddressable by design; with 20 bits the trigger is
-    pathological, and when it fires the caller must know, not guess.
-  - *Exact duplicates* — the same task text in two places: same digest,
-    same sha, **fine**; both render. `get`/`set` on the shared sha still
-    error loudly and list the colliding lines (addressing cannot pick
-    which copy); do not silently take the first.
-
-### Layer 4 — Render
-
-- Markdown bullets, document order, one indent level (`2` spaces) per tree
-  depth *relative to the task root* (each listed task starts at column 0;
-  headings and non-task ancestors do not add indentation).
-- Non-plain: immediately after the marker, before the description:
-  `- TODO @dfhed Refine [[Partitioning by hat]]`.
-  Subtasks get their own shas only when they are themselves tasks… they are
-  rendered inside the parent's subtree with `- @sha` too, so `get` can address
-  nested tasks — but the *listing* deduplicates: a nested task appears only
-  inside its parent. (Exploration E4 revisits whether nested shas print.)
-- `--plain` (and hanging content generally): emit lines as stored, with the
-  leading-marker de-dup for Q1 so `- TODO TODO …` never appears.
-- `DONE`/`CANCELED` tasks are listed by default (the ledger shows history);
-  `ls TODO` is how you hide them.
-- **`--flat`**: renders each listed task as exactly one line
-  (`- MARKER @sha text`), preorder, deduplicated. Page scope: every task
-  at any depth (nested tasks surface even under audience-hidden parents,
-  since visibility is judged per task). With `ls @scope`, every task
-  inside the scope. Applied after scoping, before marker filtering of
-  the (now recursive) level.
-
-### Layer 5 — `set` / `unset` (the mutating forms)
-
-- File backend: locate the block's first content line in the source file by
-  re-parsing and matching the computed sha, then textually replace the
-  marker word on that line (`set M`) or remove it (`unset`).
-  **Silent on success** (exit 0 is the receipt). A write happens only when
-  the marker actually changes: `set M @sha` on a task already at `M`
-  rejects (exit 1, stdout note) — same-state is treated as a caller error,
-  so idempotency bugs surface instead of masquerading as success. Batches
-  validate every sha first, rewrite all lines in memory, and write the
-  file once (all-or-nothing).
-- API backend: `logseq.Editor.updateBlock` is the eventual path; **out of
-  scope for v1** — both refuse with guidance when `NT_BACKEND=api`.
+- **Entries = top-level content blocks** (heading or bullet, task or
+  not), rendered with full recursive subtrees. `--flat`: every block at
+  any depth, one line each, preorder, deduped — and, per the clipping
+  principle, immune to visibility inheritance.
+- **Digest**: every block hashes its content + descendants (tasks keep
+  the state-stripping rule; plain blocks have no state tokens except
+  priority, which is likewise excluded; property lines likewise
+  dropped; heading text hashed *with* its `##`).
+- **`add`** splices plain bullets (`- text`); use `nt tasks add` for
+  TODOs. Same manner grammar, same defaults, same atomicity.
+- **Audience**: `blocks-access::` page default; tag rules identical to
+  Layer 2 (headings and plain bullets can be `#Agent`-scoped, hiding a
+  whole section from the other audience — `--flat` to defeat
+  inheritance).
+- Task-state verbs (`set/unset/priority/clear`) are **absent**, not
+  error-handled: `nt blocks Factory set DONE @x` → `unknown operation
+  "set"; expected ls, get, or add.` (D11: no bespoke guidance; the two
+  commands share help and the user knows which one they invoked.)
 
 ## Decisions
 
-- **D1 — Extend `note.js`, don't add `bin/nt.d/tasks.js`.** The command needs
-  `tskNamed`, `tskGetPage`, `config`, `identify`, the `Task` plumbing, and the
-  help registry that only exist in `note.js`. A standalone script would fork
-  all of that. Cost: see D3.
-- **D2 — Use the block tree, not recipe's line scanner.** The tree already
-  carries `marker` per block (all seven states, incl. `DONE`/`CANCELED`, which
-  recipe would reject as non-flat anyway). "Collect recursively as structured
-  content" is exactly what the tree gives us; no new parse layer.
-- **D3 — Audience flags win the `--agent` name; the global argv rewrite must
-  become command-aware.** note.js:1753 maps `--agent/--human → --less/--only`
-  for *every* command. The rewrite is skipped when the subcommand is `tasks`
-  (and `tasks` defines its own `--agent/--human/--all` audience options).
-  Alternatives considered: `--for-agent` (breaks the CLI convention the
-  Director wants: "agents always pass --agent"); separate `nt.d/tasks.js`
-  (rejected by D1). The legacy meaning survives untouched for `page` etc.
-- **D4 — 5 hex chars of SHA-256.** Short, `@`-prefixable, collision-space
-  adequate per page; the Layer 3 collision policy above. Not Logseq `id::` UUIDs:
-  those require editing every task line in the graph to adopt, and they are
-  *identity by fiat* — a sha is *identity by content*, which is what makes
-  `set` on a marker (state) stable.
-- **D5 — `set` is file-backend-only in v1.** This repo's config is
-  `backend = 'file'`; a precise line-level text rewrite is trivial on the
-  Markdown and needs the API's block ids otherwise. Refuse-with-guidance
-  beats a half-implementation.
-- **D6 — Silent success, stdout errors, no-op refusal.** Side-effecting
-  ops exit 0 and print nothing on success; problems exit 1 and say so on
-  *stdout* (agents read stdout). Setting the same state rejects rather
-  than no-op'ing: a caller that believes it advanced a task must be told
-  when it did not. Batch `set` inherits this: one bad target voids the
-  batch. Implemented in the `tasks()` handler in `note.js`.
-- **D7 — `set MARKER @sha...` (marker-first, variadic).** Matches how the
-  other nt forms read (verb, then operands) and makes multi-task updates
-  one invocation — one parse, one write, one atomicity boundary.
-- **D7b — `unset` is its own verb; `-` is not a marker.** An early draft
-  overloaded `set -` to clear markers. Rejected: `-` as a positional
-  operand reads as a flag, "set" promising no state is a linguistic
-  trap, and the ledger's states stay exactly the seven Logseq markers.
-  `set` assigns; `unset` removes; both share the batch/atomic/silent
-  contract.
-- **D8 — Render-time hash-collision assertion** (`assertNoCollisions` in
-  `page-tasks.js`, called by `collectTasks`). Duplicate content is
-  identity, not collision; only same-sha-different-digest aborts, and it
-  aborts everything because a corrupted sha space makes `get`/`set` lies.
-  Unit-tested with doctored nodes (`findCollisions`).
-- **D9 — Order of listing operations: scope → flatten → filter.** An
-  `ls @sha [MARKER...]` first selects the sub-hierarchy, then `--flat`
-  (if given) expands the listed level to every task inside it, then the
-  marker filter runs against that level. Flattening before scoping would
-  lose the tree needed to scope; filtering before flattening would apply
-  the filter to the wrong level. The scope root is context, not an entry
-  (`get @sha` already reports it).
+- **D1 — Commands extend `note.js`.** Shared `tskNamed`/`tskGetPage`/
+  `identify`/`Task` plumbing and the help registry.
+- **D2 — Build on the block tree, not line scanners.** Markers,
+  children, and properties are already parsed per block; the address
+  layer is pure traversal.
+- **D3 — `--agent/--human` belong to the address layer as audience
+  flags.** The legacy `--less/--only` aliasing in note.js is
+  command-aware and skips `tasks` (and `blocks`).
+- **D4 — 5 hex chars of SHA-256.** Short, `@`-prefixable, per-page
+  collision space ample; *identity by content*, which is what keeps
+  handles stable across state edits. Not `id::` UUIDs (identity by
+  fiat, graph-wide adoption cost).
+- **D5 — Mutations are file-backend-only in v1**; refuse-with-guidance
+  under `api` rather than half-build `updateBlock`.
+- **D6 — Silent success, stdout errors, no-op refusal** (see Atomic
+  write contract).
+- **D7 — `set MARKER @sha...` marker-first, variadic**: verb reads
+  verb→operands like the rest of nt; one parse, one write, one atomicity
+  boundary per batch.
+- **D7b — `unset` is its own verb; `-` is not a marker.** `set -` reads
+  as a flag and says "set no-state". `priority -` survives as a value
+  slot ("priority: none") because it's the operand's own grammar.
+- **D8 — Render-time collision assertion**; duplicates are identity,
+  true collisions abort everything.
+- **D9 — Priority excluded from digests** (tasks *and* blocks): state,
+  not text; re-prioritizing never orphans a handle. `priority` is the
+  mutation that provably cannot move an address.
+- **D10 — `add`/`clear` placement contract**: default prepend; page
+  parent when no `@sha`; `clear` entry- and state-scoped; placement
+  addressing uses the unfiltered register.
+- **D11 — `blocks` supports `ls/get/add` only.** Absent verbs, not
+  refused ones: no cross-command error poetry.
+- **D12 — Every block is annotated and addressable in both views**,
+  including plain bullets inside task subtrees. Blocks are the unit;
+  tasks never get to be the only citizens.
+- **D13 — `##` is content; addresses lead heading lines.** Structural
+  tokens precede the address; the sigil is not structural.
+- **D14 — Clipping only at filter-time, entries-only, `--flat` as the
+  inheritance escape hatch** — identical semantics in both commands.
+- **D15 — `specs/blocks.md` → `specs/blocks-concept.md`** (done): the
+  old Blockifier payload spec would otherwise shadow the command name.
 
 ## Exploration (not yet firm)
 
-- **E1 — `#Agent`/`#Human` on non-task lines as section modifiers.** A heading
-  or bullet tagged `#Agent` could scope everything under it. Untouched by v1:
-  tags are read only on a task's own line.
-- **E2 — Writing back with shas.** `nt page X | nt tasks … set` pipelines,
-  `--json` output shape for the machine-consumer story (subagent queues), and
-  whether `ls` should accept a `+OPEN` shortcut (`TODO DOING NOW LATER`).
-- **E3 — Journal pages and `nt day` sweeps:** `seq 0 -7 | nt day | nt tasks
-  --agent` as the morning queue. Should be free once `term` is pipeable; needs
-  a cross-page sha namespace decision (shas are per page today).
-- **E4 — Nested-task sha noise in listings** (they do print, per Layer 4;
-  revisit if ledgers get dense — an `--outer-shas`-style flag or indent
-  gating).
-- **E5 — `set` concurrency**: mtime guard against clobbering edits Logseq made
-  between list and set.
-- **E6 — Q1 cleanup**: fix or preserve the `createBlock` destructure miss
-  (`cleanContent` vs `content`)? Fixing it changes `page --json` output for
-  everyone. The tasks layer defends against both shapes; a separate decision.
+- **E1 — `replace` subcommand** (Director-flagged): deterministic span
+  writes by address — `nt blocks Factory replace @a3086 "new content"`,
+  multi-line content spans, structural tokens rewritten around. The
+  placement rules above are designed for it; line-range planning
+  (`blockExtent`) already exists.
+- **E2 — Machine output**: `-f json` shapes for blocks; sha-keyed
+  subagent queues; cross-page sha namespacing for journal sweeps
+  (`seq 0 -7 | nt day | nt tasks --agent`).
+- **E3 — `page --heading`/property surfaces via the same layer** (e.g.
+  later `nt props set` addressing through the same contract).
+- **E4 — Nested sha density in long subtrees** — D12 made every line
+  addressable; if listings get noisy, consider `--outer-shas`.
+- **E5 — Write concurrency**: mtime guard between listing and mutation.
+- **E6 — Q1 root fix**: repair `createBlock`'s destructure (changes
+  `page --json` for everyone; the address layer already defends both).
 
-## TODO (implementation queue)
+## TODO
 
-- [x] `note.js`: register `command('tasks')` with `term`, `[ls …]`, `get`,
-      `set`, `--agent/--human/--all`, `--plain`, `--format json` passthrough
-      (D1/D3); extend the argv rewrite to skip `tasks`.
-- [x] `libs/page-tasks.js`: `collectTasks(blocks)` → structured task records
-      `{ marker, digest, lines, children, sha, visibility tags }` (D2).
-- [x] sha function (Layer 3) + unit cases: marker-invariant, indent-invariant,
-      property-lines-excluded, subtask-sensitive.
-- [x] Collision assertion at render time (D8): true collisions abort;
-      exact duplicates list fine and still refuse get/set addressing.
-- [x] Audience filter (Layer 2) incl. `task-access::` read from preamble
-      properties; tag parsing (bare `#Agent` and `#[[Agent]]` forms both
-      handled).
-- [x] Renderer (Layer 4) with `@sha` injection and Q1 guard.
-- [x] `set`/`unset` file-backend rewrite (Layer 5), collision + not-found
-      errors, silent success, no-op refusal (D6/D7b).
-- [x] `specs/page-tasks.tests.js` in house style (cf. `page-recipe.tests.js`),
-      including nested bullets, `[#A]`, collapsed, id lines, mixed markers.
-- [ ] Q1 defense deepening: `- TODO` bare-marker blocks hash equal to an
-      empty-parent + same-text child collision; rare, watch in dogfooding.
-- [x] README help block + `--help` examples.
-- [ ] Tag the Factory page with a `task-access:: agent` test case in Notes
-      (Director's call).
-- [ ] Live check: `nt tasks Factory`, `… --agent`, `… ls TODO DOING`,
-      `get`/`set` round-trip that leaves `git diff` minimal.
-- [ ] After Director review, release staging with `save --agent` (see
-      [[Committing Changes]]: staged work is never committed without the
-      Director's explicit post-review save).
+Built (tasks) — kept for the record:
+
+- [x] Address core in `libs/page-tasks.js`: nodes with marker/priority/
+      audience/digest/sha; collect, filter, render, `findCollisions`,
+      `assertNoCollisions`, `planAdd`, `planClear`, `rewriteMarker`,
+      `rewritePriority`, `parseMarkerArg`, `parsePriorityArg`,
+      `pageAudience`.
+- [x] `tasks` command: `ls` (level-scoped, `@scope`, `--flat`), `get`,
+      `set`/`unset`/`priority`/`add`/`clear` with the atomic contract;
+      audience flags; command-aware argv rewrite; README + help.
+- [x] D12/D13 rendering: child-block shas everywhere, `@sha` after
+      priority, headings-lead rule defined for the blocks view.
+
+Pending (blocks + follow-ons):
+
+- [ ] `collectBlocks(blocks)` entry collection (all roots, tasks
+      included; preamble/title excluded) + `blocks` verb table
+      (`ls [@scope]`, `get`, `add`), flags, examples — reuse every
+      shared layer unchanged.
+- [ ] Heading-line rendering (`@sha ## Title`) in the blocks view.
+- [ ] `blocks-access::` (default `blocks-access:: human` when absent).
+- [ ] Unit tests: blocks digest parity (same task → same sha in both
+      commands), heading/section scoping, flat inheritance defeat.
+- [ ] Live proof: section-append (`add "Item" @heading append`) and
+      child-bullet `get` on Factory; zero-drift round-trips.
+- [ ] Rename `libs/page-tasks.js` → `libs/page-blocks.js` when blocks
+      lands (update imports).
+- [ ] E1 `replace` design pass (next spec cycle after blocks builds).
