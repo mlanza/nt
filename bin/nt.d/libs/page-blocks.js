@@ -404,17 +404,24 @@ export function planAdd(fileText, node, manner, taskText, prefix = '- TODO ') {
   const lines = fileText.split('\n');
   let at, indent;
   if (!node) {
-    if (manner !== 'prepend') throw new Error('Page-level add only supports the default manner (prepend); name a @sha for other placements.');
-    at = lines.length;
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      if (!l.trim()) continue;
-      const bare = l.trim();
-      if (i === 0 && bare.startsWith('# ')) continue; // page header
-      if (/^[^\s:]+::/.test(bare) && !bare.startsWith('-')) continue; // properties
-      if (indentOf(l) === '' && (/^[-*+]\s/.test(bare) || /^#{2,6}\s/.test(bare))) { at = i; break; }
-    }
     indent = '';
+    if (manner === 'append') {
+      // page-level append (the default, D10): a new top-level block after
+      // the last line of content, trailing blank run excluded.
+      at = lines.length;
+      while (at > 0 && !lines[at - 1].trim()) at--;
+    } else {
+      if (manner !== 'prepend') throw new Error('Page-level add is prepend or append; before/after need a @sha parent.');
+      at = lines.length;
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        if (!l.trim()) continue;
+        const bare = l.trim();
+        if (i === 0 && bare.startsWith('# ')) continue; // page header
+        if (/^[^\s:]+::/.test(bare) && !bare.startsWith('-')) continue; // properties
+        if (indentOf(l) === '' && (/^[-*+]\s/.test(bare) || /^#{2,6}\s/.test(bare))) { at = i; break; }
+      }
+    }
   } else {
     const i = locateBlock(lines, node.rawFirst);
     const e = blockExtent(lines, i);

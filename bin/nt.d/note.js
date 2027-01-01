@@ -779,7 +779,7 @@ const ADDRESS_VIEWS = {
   tasks: {
     async collect(tree) { const { tasks, all } = await collectTasks(tree); return { entries: tasks, all }; },
     accessProp: 'task-access',
-    verbList: 'ls, get, set, unset, priority, add, replace, or clear',
+    verbList: 'ls, get, set, unset, priority, add, replace, rm, or clear',
     stateVerbs: true,
     markerFilter: true,
     addPrefix: '- TODO ',
@@ -790,7 +790,7 @@ const ADDRESS_VIEWS = {
   blocks: {
     collect: collectBlocks,
     accessProp: 'blocks-access',
-    verbList: 'ls, get, add, or replace',
+    verbList: 'ls, get, add, replace, or rm',
     stateVerbs: false,
     markerFilter: false,
     addPrefix: '- ',
@@ -880,12 +880,30 @@ function address(view) {
             if (shaArgs.length > 1) return fail('one @sha scope only.');
             if (mannerArgs.length > 1) return fail('one manner only.');
             if (rest.length !== shaArgs.length + mannerArgs.length) return fail(`unexpected add argument (only @sha and manner may follow the ${spec.addNoun}).`);
-            const manner = mannerArgs[0] ?? 'prepend';
+            const manner = mannerArgs[0] ?? 'append';
+
             if (!MANNERS.includes(manner)) return fail(`unknown manner "${manner}"; expected ${MANNERS.join(', ')}.`);
-            if (!shaArgs.length && manner !== 'prepend') return fail('manner needs a @sha (page-level add is the default prepend).');
+            if (!shaArgs.length && (manner === 'before' || manner === 'after')) return fail('before/after need a @sha parent (page-level add is the default append, or prepend).');
             const node = shaArgs.length ? findBySha(all, shaArgs[0]) : null; // placement bypasses audience (D10)
             const { filePath, text: source } = await readSource();
             const { text } = planAdd(source, node, manner, content, spec.addPrefix);
+            await Deno.writeTextFile(filePath, text);
+            return resolve([]); // silent success
+          }
+
+          if (operation === 'rm') {
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} rm`));
+            if (args.length !== 1 || !args[0]?.startsWith('@')) return fail(`usage: nt ${view} "Page" rm @sha [--force]`);
+            const node = findBySha(all, args[0]); // addressing bypasses audience (D10)
+            // children gate: a block is the sum of its subtree, so dropping
+            // it drops them all; --force says you meant it.
+            const kids = node.children.filter(n => n.text || n.marker || n.children.length);
+            if (kids.length && !options.force) return fail(`@${node.sha} has ${kids.length} block${kids.length > 1 ? 's' : ''} beneath; --force removes them with it.`);
+            const { filePath, text: source, mtime } = await readSource();
+            const { text } = planClear(source, [node]); // whole extent, subtree and trailing blanks
+            // TOCTOU guard: abort if the file moved under us mid-plan
+            const now = (await Deno.stat(filePath)).mtime.getTime();
+            if (now !== mtime) return fail('file changed under us; nothing was written.');
             await Deno.writeTextFile(filePath, text);
             return resolve([]); // silent success
           }
@@ -1570,14 +1588,14 @@ program
 
 program
   .command('tasks')
-  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], replace @sha \"content\" (prints the new @sha), clear. set DONE is gated: every task beneath must be DONE/CANCELED first (recursively) unless --force; CANCELED needs no force. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default prepend, non-default needs @sha. clear drops DONE/CANCELED entries with their subtrees. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
+  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], replace @sha \"content\" (prints the new @sha), rm @sha, clear. set DONE is gated: every task beneath must be DONE/CANCELED first (recursively) unless --force; CANCELED needs no force. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default append, before/after need @sha. clear drops DONE/CANCELED entries with their subtrees. rm drops one addressed block whole (its subtree included); it refuses when children exist unless --force. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (tasks tagged #Human are hidden)')
   .option('--human', 'Present to a human (tasks tagged #Agent are hidden)')
   .option('--all', 'No audience filtering')
   .option('--flat', 'List tasks without hierarchy; with a scope (@sha) or marker filter, applies at every level reached')
   .option('--plain', 'Render tasks verbatim; omit @sha annotations')
-  .option('--force', 'With set DONE: allow the claim even while subtasks remain open')
+  .option('--force', 'Override gates: set DONE while subtasks remain open; rm a block that has children')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .example('List the tasks on a page', 'nt tasks "Factory"')
   .example('List agent-facing tasks', 'nt tasks "Factory" --agent')
@@ -1588,27 +1606,30 @@ program
   .example('Advance a task', 'nt tasks "Factory" set DONE @df4ed0')
   .example('Advance several at once', 'nt tasks "Factory" set DOING @df4ed0 @a4746e')
   .example('Drop the marker (plain bullet)', 'nt tasks "Factory" unset @df4ed0')
-  .example('Add a task (top of page, the default)', 'nt tasks "Factory" add "Try the sprite runtime"')
+  .example('Add a task (bottom of page, the default)', 'nt tasks "Factory" add "Try the sprite runtime"')
   .example('Add under a task', 'nt tasks "Factory" add "Sketch the loop" @a7a22c append')
   .example('Add beside a task', 'nt tasks "Factory" add "Retire the old queue" @a7a22c after')
   .example('Drop finished work', 'nt tasks "Factory" clear')
+  .example('Drop one task with its subtree', 'nt tasks "Factory" rm @df4ed0 --force')
   .example('Set priority (sha survives; - clears it)', 'nt tasks "Factory" priority B @a7a22c @ecc459')
   .action(pipeable(tasks));
 
 program
   .command('blocks')
-  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get, add, and replace (replace prints the new @sha). Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks.`)
+  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get, add, replace, and rm (replace prints the new @sha). Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks; rm removes one addressed block whole and refuses when children exist unless --force.`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (blocks tagged #Human are hidden)')
   .option('--human', 'Present to a human (blocks tagged #Agent are hidden)')
   .option('--all', 'No audience filtering')
   .option('--flat', 'Every block at any depth, one line each; applied after scoping')
   .option('--plain', 'Render blocks verbatim; omit @sha annotations')
+  .option('--force', 'With rm: remove children along with their block')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .example('List a page\'s blocks', 'nt blocks "Factory"')
   .example('Inside a section', 'nt blocks "Factory" ls @3f2a1b')
   .example('One block with its subtree', 'nt blocks "Factory" get @a3086c')
   .example('Append a bullet to a section', 'nt blocks "Factory" add "New item" @3f2a1b append')
+  .example('Remove a leaf block', 'nt blocks "Factory" rm @a3086c')
   .example('Flat, agent view', 'nt blocks "Factory" --flat --agent')
   .action(pipeable(blockscmd));
 

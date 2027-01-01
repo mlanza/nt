@@ -247,9 +247,10 @@ nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing; gated by subtree s
 nt tasks "Factory" set DONE @ab12 --force   # claim anyway, open kids ride
 nt tasks "Factory" unset @df4ed0             # marker → plain bullet
 nt tasks "Factory" priority B @df4ed0        # [#B]; "-" clears; sha survives the edit
-nt tasks "Factory" add "New work" @df4ed0 append     # child (also: prepend|before|after; default prepend)
-nt tasks "Factory" add "Top thing"          # page-level default prepend
+nt tasks "Factory" add "New work" @df4ed0 prepend    # child (also: append|before|after; default append)
+nt tasks "Factory" add "Bottom thing"         # page-level default append
 nt tasks "Factory" replace @df4ed0 "reworded"  # prints the NEW @sha (D18)
+nt tasks "Factory" rm @df4ed0 --force       # drop one task with its subtree (--force if children)
 nt tasks "Factory" clear                    # drop DONE/CANCELED entries + subtrees
 ```
 
@@ -273,8 +274,11 @@ Task-specific notes atop the shared layer:
   state and handles (`DOING @7c1dc1 Wire the API`) so the caller can
   go finish or cancel them, one batch each.
 
-- `add` creates `- TODO …` (ledger entries arrive open). Manner requires
-  `@sha` except the default prepend (page as parent).
+- `add` creates `- TODO …` (ledger entries arrive open). Page-level
+  `prepend`/`append` need no `@sha` (default append); other manner does.
+- `rm @sha` removes one addressed block whole — its subtree and trailing
+  blanks — and refuses when content-bearing children exist unless
+  `--force`. Addressing bypasses audience, like placement.
 - `clear` is entry-scoped (nested finished lines are content of kept
   parents and stay) and state-scoped (ignores audience).
 - The ledger hides page structure: headings/sections are not printed.
@@ -302,6 +306,7 @@ nt blocks "Factory" get @a3086c              # any block, task or not, with its 
 nt blocks "Factory" add "Detail" @a3086c after    # sibling of a plain child block
 nt blocks "Factory" replace @a3086c "rewritten"   # content span swap; prints new @sha
 nt blocks "Factory" add "Item" @3f2a1b append     # bullet under a heading (section edit!)
+nt blocks "Factory" rm @a3086c               # drop one block whole; --force if it has children
 nt blocks Factory clear                     # not supported: clear is ledger semantics
 ```
 
@@ -317,6 +322,8 @@ Rules specific to the general view:
   dropped; heading text hashed *with* its `##`).
 - **`add`** splices plain bullets (`- text`); use `nt tasks add` for
   TODOs. Same manner grammar, same defaults, same atomicity.
+- **`rm`** lives in both views: whole-block removal, children gate
+  (`--force`), TOCTOU guard like `replace`.
 - **Audience**: `blocks-access::` page default; tag rules identical to
   Layer 2 (headings and plain bullets can be `#Agent`-scoped, hiding a
   whole section from the other audience — `--flat` to defeat
@@ -355,10 +362,10 @@ Rules specific to the general view:
 - **D9 — Priority excluded from digests** (tasks *and* blocks): state,
   not text; re-prioritizing never orphans a handle. `priority` is the
   mutation that provably cannot move an address.
-- **D10 — `add`/`clear` placement contract**: default prepend; page
+- **D10 — `add`/`clear`/`rm` placement contract**: default append; page
   parent when no `@sha`; `clear` entry- and state-scoped; placement
   addressing uses the unfiltered register.
-- **D11 — `blocks` supports `ls/get/add` only.** Absent verbs, not
+- **D11 — `blocks` supports `ls/get/add/replace/rm` only.** Absent verbs, not
   refused ones: no cross-command error poetry.
 - **D12 — Every block is annotated and addressable in both views**,
   including plain bullets inside task subtrees. Blocks are the unit;
@@ -469,7 +476,7 @@ Built (blocks) — the general view:
 
 - [x] `collectBlocks` + `blocks` verb table (`ls [@scope]`, `get`,
       `add`), `blocks-access::`, heading-line rendering, page-level
-      plain prepend default.
+      plain append default (D10 revised: append).
 - [x] Shared `address(view)` core (D16): both commands are `ADDRESS_VIEWS`
       rows; `libs/page-tasks.js` renamed `libs/page-blocks.js`;
       `specs/page-tasks.tests.js` → `page-blocks.tests.js`.
@@ -482,6 +489,9 @@ Pending (follow-ons):
       section appends), watching for placement edge cases.
 - [x] `replace` (D18): planReplace span swap, new-sha receipt, structural
       lead refusals, heading sigil rule, TOCTOU guard, both views.
+- [x] `rm`: whole-block removal (subtree + trailing blanks), children
+      refuse without `--force`, TOCTOU guard, both views; `add` default
+      flipped to append (page-level append lands after the last block).
 - [x] Subtree gate on set DONE (D19): recursive open-descendant check
       through containers, `--force`, CANCELED ungated, batch-aware
       blockers list with handles.

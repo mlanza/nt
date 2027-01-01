@@ -143,10 +143,12 @@ Deno.test('scoped and flat listing units: level filter, sub-hierarchy, recursion
   if (renderLine(child, { plain: true }) !== '- DOING Child one') throw new Error('plain line');
 });
 
-Deno.test('planAdd places by manner: page prepend, child, sibling, indent reuse', () => {
+Deno.test('planAdd places by manner: page append/prepend, child, sibling, indent reuse', () => {
   const base = '# Page\nprop:: x\n\n- TODO First\n\t- TODO Kid\n\n- TODO Second\n';
   const parent = { rawFirst: 'TODO First' };
-  let r = planAdd(base, null, 'prepend', 'New top');
+  let r = planAdd(base, null, 'append', 'New bottom');
+  if (r.text !== '# Page\nprop:: x\n\n- TODO First\n\t- TODO Kid\n\n- TODO Second\n- TODO New bottom\n') throw new Error(r.text);
+  r = planAdd(base, null, 'prepend', 'New top');
   if (r.text !== '# Page\nprop:: x\n\n- TODO New top\n- TODO First\n\t- TODO Kid\n\n- TODO Second\n') throw new Error(r.text);
   r = planAdd(base, parent, 'prepend', 'First kid');
   if (!r.text.includes('- TODO First\n\t- TODO First kid\n\t- TODO Kid')) throw new Error(r.text);
@@ -161,8 +163,11 @@ Deno.test('planAdd places by manner: page prepend, child, sibling, indent reuse'
   // no-children block: default tab child unit
   r = planAdd(base, { rawFirst: 'TODO Second' }, 'append', 'Only kid');
   if (!r.text.endsWith('\t- TODO Only kid\n')) throw new Error(r.text);
+  // page append skips the trailing blank run; lands as a new top-level block
+  r = planAdd('# Page\n\n- a\n\n\n', null, 'append', 'b', '- ');
+  if (r.text !== '# Page\n\n- a\n- b\n\n\n') throw new Error(r.text);
   // refusals
-  try { planAdd(base, null, 'append', 'x'); throw new Error('expected page-manner refusal'); }
+  try { planAdd(base, null, 'before', 'x'); throw new Error('expected page-manner refusal'); }
   catch (error) { if (!/Page-level add/.test(error.message)) throw error; }
   try { planAdd(base, parent, 'sideways', 'x'); throw new Error('expected manner refusal'); }
   catch (error) { if (!/Unknown manner/.test(error.message)) throw error; }
