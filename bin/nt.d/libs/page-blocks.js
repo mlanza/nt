@@ -270,6 +270,23 @@ export async function collectBlocks(blocks) {
   return { entries, all };
 }
 
+export const TERMINI = Object.freeze(["DONE", "CANCELED"]);
+// Only DONE claims completion, so only DONE is gated by subtree state;
+// CANCELED is saying, not doing, and passes freely (open children ride).
+export const needsForce = (marker) => marker === 'DONE';
+// Only DONE claims completion, so only DONE is gated; CANCELED is
+// saying, not doing, and passes freely (its open children ride).
+export function openDescendants(node) {
+  const open = [];
+  (function walk(children) {
+    for (const child of children || []) {
+      if (child.marker && !TERMINI.includes(child.marker)) open.push(child);
+      walk(child.children);
+    }
+  })(node.children);
+  return open;
+}
+
 // --- file-level marker rewrite for `set` ---------------------------------
 
 const MANNERS = Object.freeze(['append', 'prepend', 'before', 'after']);
@@ -310,6 +327,70 @@ function blockExtent(lines, start) {
     break;
   }
   return end;
+}
+
+// Plan a block content replacement (specs/tasks.md, `replace`). Only the
+// block's OWN content span is rewritten: anchor line (structural tokens
+// rebuilt verbatim around the new first line), hanging content lines
+// (replaced by the payload's remaining lines), hanging property lines
+// (preserved, re-emitted after the content), and children (untouched).
+// Returns { text, node } where node is the post-replace synthetic block
+// (digest/sha recomputable by the caller — sha6 is async) — or null
+// when the plan changes nothing (caller refuses as no-op).
+export function planReplace(fileText, node, payload) {
+  const raw = String(payload ?? '').replace(/\r/g, '');
+  const parts = raw.split('\n').map(normalizeLine).filter(l => l.length);
+  if (!parts.length) throw new Error('replace needs new content (arg or stdin).');
+  const [first, ...rest] = parts;
+  if (MARKER_RE.test(first) || BARE_MARKER_RE.test(first)) {
+    throw new Error('content cannot lead with a task marker — state moves through set.');
+  }
+  if (PRIORITY_LINE.test(first)) {
+    throw new Error('content cannot lead with a priority token — it moves through priority.');
+  }
+  if (/^[-*+]\s/.test(first)) throw new Error('content cannot lead with a bullet.');
+
+  const lines = fileText.split('\n');
+  const i = locateBlock(lines, node.rawFirst);
+  const anchor = lines[i].match(/^(\s*[-*+]\s+)(.*)$/);
+  if (!anchor) throw new Error(`Matched line is not a bullet: ${lines[i]}`);
+  const base = indentOf(lines[i]).length;
+  const wasHeading = /^#{1,6}\s/.test(anchor[2].replace(MARKER_RE, ''));
+  if (wasHeading && !/^#{1,6}\s/.test(first)) {
+    throw new Error('a heading replaces whole: carry its ## sigil in the content (changing level: remove and add).');
+  }
+  if (!wasHeading && /^#{1,6}\s/.test(first)) {
+    throw new Error('only heading blocks may carry a sigil in their content.');
+  }
+
+  // Walk the self span: deeper non-bullet lines (props/content) after
+  // the anchor, stopping at the first child bullet, blank, or dedent.
+  const props = [];
+  const bodyIdx = [];
+  let k = i + 1, hang = null;
+  for (; k < lines.length; k++) {
+    const l = lines[k];
+    if (!l.trim()) break;
+    if (/^\s*[-*+]\s/.test(l)) break;
+    if (indentOf(l).length <= base) break;
+    if (hang === null) hang = indentOf(l);
+    if (PROPERTY_LINE.test(l.trim())) props.push(l);
+    else bodyIdx.push(k);
+  }
+  if (hang === null) hang = indentOf(lines[i]) + '\t';
+
+  const markerTok = node.marker ? `${node.marker} ` : '';
+  const prioTok = node.priority ? `[#${node.priority}] ` : '';
+  const newAnchor = wasHeading ? `${anchor[1]}${first}` : `${anchor[1]}${markerTok}${prioTok}${first}`;
+  // props re-emit directly under the anchor (Logseq convention and the
+  // layout real files use — keeps no-op replaces no-op and diffs minimal)
+  const replacement = [newAnchor, ...props, ...rest.map(l => `${hang}${l}`)];
+  lines.splice(i, k - i, ...replacement);
+  const text = lines.join('\n');
+  if (text === fileText) return null;
+
+  const synthetic = { ...node, text: first, body: rest };
+  return { text, node: synthetic };
 }
 
 // Plan an `add` insertion; returns { text, line } without touching the

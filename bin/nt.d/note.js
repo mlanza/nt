@@ -6,7 +6,7 @@ import Task from "https://esm.sh/data.task";
 import LogseqPage from "./libs/logseq-page.js";
 import { renderHierarchy } from "./libs/page-hierarchy.js";
 import { selectRecipe } from "./libs/page-recipe.js";
-import { collectTasks, collectBlocks, filterTasks, findBySha, flattenNodes, flattenTasks, MANNERS, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from "./libs/page-blocks.js";
+import { collectTasks, collectBlocks, digestOf, filterTasks, findBySha, flattenNodes, flattenTasks, MANNERS, needsForce, openDescendants, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, planReplace, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits, sha6 } from "./libs/page-blocks.js";
 import { parsePageLimit, touchedPages, renderTouchedPages } from "./libs/page-touch.js";
 import { buildIndex, identifyFromIndex, listPages, pagesWithProp, parsePropList, scanReferences, searchPages } from "./libs/file-index.js";
 
@@ -779,7 +779,7 @@ const ADDRESS_VIEWS = {
   tasks: {
     async collect(tree) { const { tasks, all } = await collectTasks(tree); return { entries: tasks, all }; },
     accessProp: 'task-access',
-    verbList: 'ls, get, set, unset, priority, add, or clear',
+    verbList: 'ls, get, set, unset, priority, add, replace, or clear',
     stateVerbs: true,
     markerFilter: true,
     addPrefix: '- TODO ',
@@ -790,7 +790,7 @@ const ADDRESS_VIEWS = {
   blocks: {
     collect: collectBlocks,
     accessProp: 'blocks-access',
-    verbList: 'ls, get, or add',
+    verbList: 'ls, get, add, or replace',
     stateVerbs: false,
     markerFilter: false,
     addPrefix: '- ',
@@ -856,6 +856,21 @@ function address(view) {
             return resolveRecords(findBySha(filterTasks(all, audience), args[0]), true);
           }
 
+          if (operation === 'replace') {
+            if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} replace`));
+            if (args.length < 2) return fail(`usage: nt ${view} "Page" replace @sha "new content…"`);
+            const node = findBySha(all, args[0]); // addressing bypasses audience (D10)
+            const { filePath, text: source, mtime } = await readSource();
+            const plan = planReplace(source, node, args.slice(1).join(' '));
+            if (plan === null) return fail(`@${node.sha} already says exactly that; nothing was replaced.`);
+            // TOCTOU guard: abort if the file moved under us mid-plan
+            const now = (await Deno.stat(filePath)).mtime.getTime();
+            if (now !== mtime) return fail('file changed under us; nothing was written.');
+            await Deno.writeTextFile(filePath, plan.text);
+            const newSha = await sha6(digestOf(plan.node));
+            return resolve([`@${newSha}`]); // the one verb that speaks: the handle moved
+          }
+
           if (operation === 'add') {
             if (!useFileBackend()) return fail(guidanceRequiresApi(`${view} add`));
             if (!args.length) return fail(`usage: nt ${view} "Page" add "${spec.addNoun}" [@sha] [manner]`);
@@ -884,6 +899,19 @@ function address(view) {
             if (!nodes) return resolve([]);
             const noop = nodes.find(n => n.marker === marker);
             if (noop) return fail(`@${noop.sha} is already ${noop.marker ?? 'unmarked'}; nothing was written.`);
+            // DONE is a claim of completion: refuse while tasks beneath
+            // remain open (recursively) unless --force. CANCELED is
+            // saying, not doing — ungated; open children ride.
+            if (needsForce(marker) && !options.force) {
+              const blockers = nodes.flatMap(n => openDescendants(n)
+                .map(o => `${o.marker} @${o.sha} ${o.text}`.replace(/\s+/g, ' ').trim()));
+              if (blockers.length) return fail([
+                `${marker} needs the tasks beneath it at a terminus first; open:`,
+                ...blockers.slice(0, 8).map(b => `  ${b}`),
+                ...(blockers.length > 8 ? [`  … ${blockers.length - 8} more`] : []),
+                'use --force to override.',
+              ].join('\n'));
+            }
             // All-or-nothing: rewrite every target in memory, touch the file once.
             const { filePath, text: source } = await readSource();
             let text = source;
@@ -928,7 +956,8 @@ function address(view) {
         async function readSource() {
           const { path: filePath } = await identify(given);
           if (!filePath || !(await exists(filePath))) throw new Error(`could not locate the file for "${given}".`);
-          return { filePath, text: await Deno.readTextFile(filePath) };
+          const stat = await Deno.stat(filePath);
+          return { filePath, text: await Deno.readTextFile(filePath), mtime: stat.mtime.getTime() };
         }
         function uniqueNodes(register, shaArgs) {
           const nodes = [];
@@ -1541,13 +1570,14 @@ program
 
 program
   .command('tasks')
-  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], clear. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default prepend, non-default needs @sha. clear drops DONE/CANCELED entries with their subtrees. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
+  .description(`Present only the tasks on a page, as a ledger ${PIPEABLE}\n\nTasks are every TODO/DOING/DONE/WAITING/CANCELED/NOW/LATER block, collected recursively with their subtrees (nested bullets are content, not tasks). Each task gets a 6-char content hash (@sha), stable across marker changes, for get and set. Operations: ls [@scope] [MARKER...], get @sha, set MARKER @sha..., unset @sha..., priority A|B|C|- @sha..., add \"summary\" [@sha] [manner], replace @sha \"content\" (prints the new @sha), clear. set DONE is gated: every task beneath must be DONE/CANCELED first (recursively) unless --force; CANCELED needs no force. Marker filters apply to the listed level only; --flat (applied after scoping) lists without hierarchy. Manners: append/prepend place a child, before/after a sibling; default prepend, non-default needs @sha. clear drops DONE/CANCELED entries with their subtrees. Audience: #Agent/#Human tags override the page default (task-access:: agent, else human); --agent/--human present to that audience, --all skips filtering; untagged tasks are visible to both.`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (tasks tagged #Human are hidden)')
   .option('--human', 'Present to a human (tasks tagged #Agent are hidden)')
   .option('--all', 'No audience filtering')
   .option('--flat', 'List tasks without hierarchy; with a scope (@sha) or marker filter, applies at every level reached')
   .option('--plain', 'Render tasks verbatim; omit @sha annotations')
+  .option('--force', 'With set DONE: allow the claim even while subtasks remain open')
   .option('-f, --format <type:string>', 'Output format (md|json)', {default: 'md'})
   .example('List the tasks on a page', 'nt tasks "Factory"')
   .example('List agent-facing tasks', 'nt tasks "Factory" --agent')
@@ -1567,7 +1597,7 @@ program
 
 program
   .command('blocks')
-  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get and add. Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks.`)
+  .description(`Every content block on a page, addressed ${PIPEABLE}\n\nThe general view of the addressing layer (specs/tasks.md): headings, bullets, and tasks alike, each block carrying a 6-char content hash (@sha) for get, add, and replace (replace prints the new @sha). Title line and properties are never addressed. Structure (markers, priorities, property lines) is outside the hash; content (including hashtags and the ## heading sigil) is inside; addresses render after state tokens, before content — headings lead with theirs. Parent digests compose from children (a parent is the sum of its descendants minus unsharded bits). Entries show full subtrees; --flat lists every block, one line each, judged on its own tags. blocks-access:: + #Agent/#Human set the audience view like tasks; state verbs (set/unset/priority/clear) live in nt tasks.`)
   .arguments('[name] [operation:string] [args...]')
   .option('--agent', 'Present to an agent (blocks tagged #Human are hidden)')
   .option('--human', 'Present to a human (blocks tagged #Agent are hidden)')

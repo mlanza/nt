@@ -1,5 +1,5 @@
 import LogseqPage from '../bin/nt.d/libs/logseq-page.js';
-import { assertNoCollisions, collectBlocks, collectTasks, digestOf, filterTasks, findCollisions, flattenNodes, flattenTasks, findBySha, isHeading, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits } from '../bin/nt.d/libs/page-blocks.js';
+import { assertNoCollisions, collectBlocks, collectTasks, digestOf, filterTasks, findCollisions, flattenNodes, flattenTasks, findBySha, isHeading, pageAudience, parseMarkerArg, parsePriorityArg, planAdd, planClear, planReplace, needsForce, openDescendants, renderLine, renderTask, rewriteMarker, rewritePriority, scopeUnits, sha6 } from '../bin/nt.d/libs/page-blocks.js';
 
 const sample = [
   'task-access:: agent',
@@ -227,6 +227,80 @@ Deno.test('digest is compositional: parent = TODO lead + own content + children 
   // the identity must survive the un-sha'd bits: kid's DOING [#A] is invisible inside the parent sum
   const swapped = await ledger('- TODO Parent line\n  - note body\n  - DONE [#C] Kid\n    - TODO Grandkid\n  - Second kid\n  id:: skip-me\n');
   if (swapped.tasks[0].sha !== p.sha) throw new Error('state bled through the composition');
+});
+
+Deno.test('planReplace: own span only, structure rebuilt, props and children survive, new sha recomputes', async () => {
+  const source = [
+    '- TODO [#B] Develop thing',
+    '  collapsed:: true',
+    '  old hanging line',
+    '  more old prose',
+    '\t- child task @keepme',
+    '- next root',
+  ].join('\n');
+  const { all } = await collectBlocks(LogseqPage.parse(source));
+  const node = all.find(n => n.marker === 'TODO');
+  const plan = planReplace(source, node, 'Develop thing v2\nsecond new line');
+  if (plan === null) throw new Error('expected change');
+  const want = [
+    '- TODO [#B] Develop thing v2',
+    '  collapsed:: true',
+    '  second new line',
+    '\t- child task @keepme',
+    '- next root',
+  ].join('\n');
+  if (plan.text !== want) throw new Error(JSON.stringify(plan.text));
+  const newSha = await sha6(digestOf(plan.node));
+  if (newSha === node.sha) throw new Error('sha must move with content');
+  if (digestOf(plan.node) !== `TODO Develop thing v2\nsecond new line\nchild task @keepme`) throw new Error(digestOf(plan.node));
+  // no-op refusal: only when the whole own-content is byte-identical
+  if (planReplace(source, node, 'Develop thing\nold hanging line\nmore old prose') !== null) throw new Error('full-content identical must plan to null');
+  if (planReplace(source, node, 'Develop thing') === null) throw new Error('dropping hanging lines IS a change');
+  // structural leads refused
+  for (const bad of ['TODO sneaky', '[#A] sneaky', '- bullet sneaky']) {
+    try { planReplace(source, node, bad); throw new Error('expected refusal'); }
+    catch (error) { if (!/cannot lead/.test(error.message)) throw error; }
+  }
+});
+
+Deno.test('planReplace: headings replace whole including their sigil; non-headings may not adopt one', async () => {
+  const source = '- ## Section title\n\t- section kid\n';
+  const { all } = await collectBlocks(LogseqPage.parse(source));
+  const h = all.find(n => isHeading(n));
+  let r = planReplace(source, h, '## Renamed Section');
+  if (r.text !== '- ## Renamed Section\n\t- section kid\n') throw new Error(r.text);
+  try { planReplace(source, h, 'no sigil now'); throw new Error('expected refusal'); }
+  catch (error) { if (!/carry its ## sigil/.test(error.message)) throw error; }
+  const plain = '- ## H\n- just a note\n';
+  const n = (await collectBlocks(LogseqPage.parse(plain))).all.find(x => x.text === 'just a note');
+  try { planReplace(plain, n, '## usurping sigil'); throw new Error('expected refusal'); }
+  catch (error) { if (!/only heading blocks/.test(error.message)) throw error; }
+});
+
+
+Deno.test('collapsed:: lines are structure, not sha content', async () => {
+  const withCollapse = await collectBlocks(LogseqPage.parse('- TODO Integrate loop\n  collapsed:: true\n\t- a child\n'));
+  const without = await collectBlocks(LogseqPage.parse('- TODO Integrate loop\n\t- a child\n'));
+  const a = withCollapse.all.find(n => n.marker);
+  const b = without.all.find(n => n.marker);
+  if (a.sha !== b.sha) throw new Error(`collapsed bled into the digest: ${a.sha} vs ${b.sha}`);
+  if (digestOf(a).includes('collapsed')) throw new Error('collapsed token present in digest text');
+});
+
+Deno.test('state transitions: only DONE is gated; descendants counted recursively through containers', () => {
+  const mk = (marker, text, children = []) => ({ marker, text, children, sha: 'x'.repeat(6) });
+  const tree = mk('TODO', 'parent', [
+    mk(null, '', [mk('DOING', 'deep open one')]),
+    mk('DONE', 'finished sibling'),
+    mk('CANCELED', 'abandoned sibling', [mk('LATER', 'abandoned open child')]),
+  ]);
+  const open = openDescendants(tree).map(n => n.text);
+  // deep open under a plain container counts; CANCELED parent does NOT excuse its open child
+  // (the gate asks: is everything beneath at a terminus — an open grandkid says no)
+  if (JSON.stringify(open) !== JSON.stringify(['deep open one', 'abandoned open child'])) throw new Error(JSON.stringify(open));
+  if (!needsForce('DONE') || needsForce('CANCELED') || needsForce('DOING')) throw new Error('force rule');
+  const closed = mk('TODO', 'parent', [mk('DONE', 'a', [mk('CANCELED', 'b')])]);
+  if (openDescendants(closed).length) throw new Error('clean subtree flagged');
 });
 
 Deno.test('a task and an otherwise-identical note never share an address (D17)', async () => {

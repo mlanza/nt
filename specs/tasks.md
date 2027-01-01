@@ -21,7 +21,7 @@ writing of pieces of a page deterministic and targetable**. The `@sha` is
 an address. The commands form an orchestration layer — a mediator that
 deterministically identifies *which line or span of text* (which may
 span several lines) a caller means, so every verb (`ls`, `get`, `add`,
-`set`, and eventually `edit`) lands on exactly that spot and nothing
+`set`, and `replace`) lands on exactly that spot and nothing
 else.
 
 The unit of isolation is **the block**. Every page is a forest of
@@ -113,7 +113,7 @@ and content:
 @3f2a1 ## What must be present                                   heading: ## is content; address precedes it
 ```
 
-This ordering is what makes a future `edit` mechanical: the address
+This ordering is what makes `replace` mechanical: the address
 pins the block, everything after it *is* the content span, and the
 structural tokens are rewritten verbatim around the new content.
 `--plain` omits all addresses (verbatim render, Q1-guarded so
@@ -147,7 +147,10 @@ structural tokens are rewritten verbatim around the new content.
 
 ### Atomic write contract (every mutating verb)
 
-- Success: **silent**, exit 0 — the exit code is the receipt.
+- Success: **silent**, exit 0 — the exit code is the receipt. The one
+  exception is `replace`, which prints its **new sha-tag** (D18): the
+  handle itself moved, so the output continues the address rather than
+  receipting it.
 - Any problem: exit 1, stated on **stdout**, prefixed `nt <cmd>:` —
   agents read stdout.
 - **All-or-nothing**: all sha addressing, state validation, and in-tree
@@ -160,12 +163,43 @@ structural tokens are rewritten verbatim around the new content.
 - v1 mutations are **file-backend only** (D5): locate the block's first
   line by matching its parsed `rawFirst` against bullet lines (unique or
   refuse), splice lines, write. `NT_BACKEND=api` refuses with guidance.
+- **TOCTOU guard** (`replace`): the file's mtime is captured at read and
+  re-checked before write; drift aborts (`file changed under us; nothing
+  was written`). The stateless gap between a listing and a mutation
+  remains handled by truth-telling misses (`No block @x…`) — see door 4.
+
+### The `replace` verb (both views)
+
+`nt <view> Page replace @sha "new content…"` — rewrite a block's **own
+content span** and nothing else:
+
+- **Anchor line**: structural tokens (marker, `[#X]`) are rebuilt
+  verbatim around the new first line — `replace` cannot change state,
+  only what the block says. State changes route through `set`/`unset`/
+  `priority`.
+- **Hanging content lines**: replaced by the payload's remaining lines
+  (re-indented at the block's own hanging indent, else a tab unit).
+  Hanging **property** lines (`id::`, `collapsed::`) are preserved and
+  re-emitted directly under the anchor — the layout real files use, so
+  an identical replace stays identical (true no-op detection).
+- **Children**: never touched. Their digests ride into the parent's new
+  digest, and the parent (and every ancestor) re-shas — visible on the
+  next listing; only the block's own new tag is returned.
+- **Payload rules**: content only. Leads with a marker, priority token,
+  or bullet are refused with the routing message (`state moves through
+  set`). Headings must carry their `##` sigil in the payload (D13 —
+  retitle whole; level change = remove + add), and non-headings may not
+  adopt one. Multiple args join with spaces; **no stdin mode** — piped
+  stdin belongs to the terms pipeline (the `incoming()` contract).
+- **No-op**: payload reproducing the span exactly refuses (the general
+  plan-equality rule: `plan(source) === source` ⇒ exit 1). Batching:
+  none — one address, one payload, multiple atomic calls (D18).
 
 ## Current reality (code as it runs)
 
 Verified on this branch (`dev-tasks`); file backend
-(`~/.config/nt/config.toml`). 19 unit tests in
-`specs/page-blocks.tests.js`; full suite 79/79.
+(`~/.config/nt/config.toml`). 23 unit tests in
+`specs/page-blocks.tests.js`; full suite 83/83.
 
 - `bin/nt` dispatches `nt <sub>` to `bin/nt.d/<sub>.*` else `note.js <sub>`;
   `tasks` lives in `note.js` (D1). note.js's argv rewrite maps
@@ -187,7 +221,8 @@ Verified on this branch (`dev-tasks`); file backend
   walker, scope walker) — `tasks` and `blocks` are two table rows, not
   two implementations (D16).
 - Ops built — `tasks`: `ls [@scope] [MARKER...]`, `get`, `set`, `unset`,
-  `priority`, `add`, `clear`; `blocks`: `ls [@scope]`, `get`, `add`.
+  `priority`, `add`, `replace`, `clear`; `blocks`: `ls [@scope]`, `get`,
+  `add`, `replace`.
   Both: `--flat`, `--plain`, `--agent/--human/--all`, `-f json`; the
   legacy argv rewrite skips both commands (D3).
 
@@ -208,15 +243,35 @@ nt tasks "Factory" ls TODO --flat           # …then filtered at every depth
 nt tasks "Factory" ls @a7a22                # one level inside a task's sub-hierarchy
 nt tasks "Factory" get @dfhed               # one task + subtree (audience-honoring)
 nt tasks "Factory" set DONE @dfhed          # state verbs, batch, marker-first
-nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing
+nt tasks "Factory" set DONE @ab12 @cd34     # all-or-nothing; gated by subtree state
+nt tasks "Factory" set DONE @ab12 --force   # claim anyway, open kids ride
 nt tasks "Factory" unset @dfhed             # marker → plain bullet
 nt tasks "Factory" priority B @dfhed        # [#B]; "-" clears; sha survives the edit
 nt tasks "Factory" add "New work" @dfhed append     # child (also: prepend|before|after; default prepend)
 nt tasks "Factory" add "Top thing"          # page-level default prepend
+nt tasks "Factory" replace @dfhed "reworded"  # prints the NEW @sha (D18)
 nt tasks "Factory" clear                    # drop DONE/CANCELED entries + subtrees
 ```
 
 Task-specific notes atop the shared layer:
+
+- **State transitions (subtree discipline).** The lifecycle is
+  TODO → DOING → DONE | CANCELED (NOW/LATER/WAITING are park marks;
+  reopening to TODO is always allowed — states describe effort, the
+  gate is about *claims*, not direction). **`set DONE` is a claim of
+  completion**: it refuses (exit 1, stdout) while *any* task beneath
+  the target remains non-terminal — recursively, including tasks
+  nested under plain container bullets, and including open descendants
+  of a CANCELED mid-tree node (saying stop doesn't finish the child's
+  doing). `--force` makes the claim anyway, changing nothing else —
+  the force receipt is the exit code, and the honest record stays in
+  the tree (a DONE parent with open kids is visible in the listing).
+  **`set CANCELED` needs no force — it is saying, not doing**: it
+  *is* a terminus, and abandoning a parent honestly includes
+  abandoning what's beneath it. The check runs per batch target before
+  any write (all-or-nothing); offenders are listed with their own
+  state and handles (`DOING @7c1dc1 Wire the API`) so the caller can
+  go finish or cancel them, one batch each.
 
 - `add` creates `- TODO …` (ledger entries arrive open). Manner requires
   `@sha` except the default prepend (page as parent).
@@ -230,8 +285,9 @@ Task-specific notes atop the shared layer:
 The same layer over **every content block**. The page as a forest:
 title/preamble excluded; headings, bullets, tasks alike — each one
 listed, hashed, addressed, and `add`-targetable at block granularity.
-The verb table simply omits the state verbs — no bespoke refusals
-(D11): `nt blocks … set/clear/…` produces the standard unknown-operation
+State also lives here as data (`- [#A] …` renders, hashes per its own
+rules), but state *verbs* are absent — no bespoke refusals (D11):
+`nt blocks … set/clear/…` produces the standard unknown-operation
 line, and `ls TODO` an unexpected-argument line.
 
 Surface (verb table deliberately small; unsupported forms simply aren't
@@ -244,6 +300,7 @@ nt blocks "Factory" ls @3f2a1               # one level inside a heading's secti
 nt blocks "Factory" ls @a7a22 --flat        # every block under a task, one line each
 nt blocks "Factory" get @a3086              # any block, task or not, with its subtree
 nt blocks "Factory" add "Detail" @a3086 after    # sibling of a plain child block
+nt blocks "Factory" replace @a3086 "rewritten"   # content span swap; prints new @sha
 nt blocks "Factory" add "Item" @3f2a1 append     # bullet under a heading (section edit!)
 nt blocks Factory clear                     # not supported: clear is ledger semantics
 ```
@@ -326,17 +383,35 @@ Rules specific to the general view:
   invariance (`set` can't move an address) survives because the lead
   token is fixed, not the marker. Consequence: this rule changed all
   shas (accepted pre-circulation; doors 1–2 close cheaply only *now*).
+- **D18 — `edit` named `replace`, and it speaks.** (Director) "Edit"
+  implies the edited thing persists under its name; here the address
+  itself moves — identity *is* content. "Replace" says what happens
+  (span swapped, old handle retired), so success returns the new
+  sha-tag: the single exception to silent-mutation (D6), because the
+  new tag is the address's continuation, not a receipt — the caller
+  provably cannot derive it without re-reading. Content-only payload
+  discipline (structure leads refused; heading sigils carried whole,
+  D13); property lines preserved under the anchor so identical replaces
+  detect as no-ops; children untouched; ancestors re-sha silently; no
+  batching, no stdin (terms pipeline owns it); in-invocation mtime
+  guard. Third row on the shared address core — built once, live in
+  both views.
+- **D19 — DONE is a claim, CANCELED is speech.** (Director) Only the
+  completion claim is gated by subtree state; setting CANCELED passes
+  freely because the *node's own* terminus is what it asserts — it
+  does not silently finish or cancel anything beneath it (open
+  descendants stay open, visible, and will still block some ancestor's
+  future DONE, which is honest: unfinished work beneath a canceled
+  parent is exactly what a force-claim or a cleanup pass should see).
+  `--force` never edits the subtree — it trusts the caller's judgment
+  and lets the tree keep the evidence.
 
 ## Exploration (not yet firm)
 
-- **E1 — `edit` subcommand** (Director-flagged, name settled): deterministic
-  content writes by address — `nt blocks Factory edit @a3086 "new content"`
-  (and `nt tasks edit …` via the same row), multi-line content spans,
-  structural tokens rewritten around. The placement rules above are
-  designed for it; line-range planning (`blockExtent`) already exists.
-  Identity consequence to design around: editing content re-shas the
-  block itself and every ancestor — the handle used is consumed by
-  success (identity is the content).
+- **E1 — `replace` follow-ons**: a future general `edit` (partial-span /
+  find-and-swap inside a block, not whole-content replace) remains
+  possible as another row; `--patch`-style multi-replace if dogfooding
+  demands it; `nt tasks` heading-context for replaces done in `blocks`.
 - **E2 — Machine output**: `-f json` shapes for blocks; sha-keyed
   subagent queues; cross-page sha namespacing for journal sweeps
   (`seq 0 -7 | nt day | nt tasks --agent`).
@@ -348,7 +423,7 @@ Rules specific to the general view:
 - **E6 — Q1 root fix**: repair `createBlock`'s destructure (changes
   `page --json` for everyone; the address layer already defends both).
 
-## One-way doors (decide before `edit` ships)
+## One-way doors (remaining: 2, 3, 4)
 
 These become expensive or impossible to revisit once addresses circulate
 in pages, queues, docs, and commit messages:
@@ -357,8 +432,8 @@ in pages, queues, docs, and commit messages:
 2. **Digest-rule freeze.** Every future tweak to what is/isn't hashed
    (the `##`-is-content call, tag inclusion, the parent-sum identity)
    silently re-keys all prior citations. The rules are coherent now;
-   `edit` will *write* the digested content — lock the contract before
-   the first handle round-trips through an edit.
+   `replace` now *writes* digested content — the contract should be
+   frozen while no citations exist beyond this session's testing.
 3. **Never write annotations into the graph.** `@sha` is display and
    addressing, not content: `edit`/`add` must never splice a handle
    token into a line, and pasted rendered listings must be treated as
@@ -372,10 +447,8 @@ in pages, queues, docs, and commit messages:
    (bigger spans ⇒ worse than a marker flip) or serve stale renders.
    Cheap guard (mtime check before write, refuse on drift) is trivial
    today, awkward to retrofit into caller trust later.
-5. **`edit` handle-consumption** (follows from 2): success moves the
-   address (content changed). Silent-exit-0 + re-list works, but whether
-   `edit` returns the new handle (breaking silence) is a surface choice
-   best made before scripts start depending on either.
+5. ~~**`edit` handle-consumption**~~ — **closed by D18**: named
+   `replace`, and success returns the new sha-tag.
 
 ## TODO
 
@@ -407,5 +480,10 @@ Pending (follow-ons):
 
 - [ ] Live dogfood pass on a working page (queues via `ls @sha`,
       section appends), watching for placement edge cases.
+- [x] `replace` (D18): planReplace span swap, new-sha receipt, structural
+      lead refusals, heading sigil rule, TOCTOU guard, both views.
+- [x] Subtree gate on set DONE (D19): recursive open-descendant check
+      through containers, `--force`, CANCELED ungated, batch-aware
+      blockers list with handles.
 - [ ] E1 `edit` design pass — answer the one-way doors first.
 - [ ] E5 mtime guard (door 4).
